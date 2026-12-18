@@ -1,386 +1,389 @@
-# AgentManager — Diseño arquitectónico
+# AgentManager — Architecture Design
 
-**Versión:** 0.1  
-**Fecha:** 2026-12-10  
-**Estado:** Propuesta aprobada como base inicial de diseño
+- **Project:** AI-Software-Development-Team
+- **Document:** AgentManager Architecture Design
+- **Version:** 0.2
+- **Date:** 2026-12-18
+- **Status:** Approved design baseline
 
-## 1. Propósito
+## 1. Purpose
 
-Este documento define el diseño arquitectónico de `AgentManager` dentro de AI Software Development Team. Describe sus responsabilidades, colaboraciones, límites y ciclo de vida de las invocaciones de agentes.
+AgentManager coordinates the lifecycle of an agent execution. It controls the execution loop, iterations, limits, state transitions, persistence, cancellation, suspension, and result assembly.
 
-`AgentManager` administra técnicamente las invocaciones de agentes. No planifica el trabajo global del proyecto, no decide las reglas de negocio y no sustituye la autoridad del `Orchestrator`.
+AgentManager does not plan the platform's global work, authorize actions, execute tools, execute generated code, build agent context, or manage LLM provider internals. Those responsibilities remain with their owning components.
 
-## 2. Principios de diseño
+This document consolidates the previously approved AgentManager design with the decisions made during the 2026-12-17/18 design review. It supersedes version 0.1 while retaining compatible concepts and boundaries.
 
-- Los agentes son stateless y se concentran en su comportamiento especializado.
-- `AgentManager` controla el ciclo de vida completo de cada invocación.
-- Toda interacción con modelos LLM y herramientas pasa por capacidades controladas proporcionadas por la plataforma.
-- Los agentes no acceden directamente a persistencia, archivos, Git, bases de datos, Docker ni servicios internos.
-- Las decisiones y autorizaciones operativas corresponden al `Orchestrator` y a los servicios de aplicación.
-- Las configuraciones y versiones efectivas quedan fijadas durante cada invocación.
-- Las operaciones externas inciertas no se repiten automáticamente si pueden producir efectos duplicados.
-- Los resultados técnicos de una invocación no equivalen a aprobación funcional del trabajo.
+## 2. Architectural principles
 
-## 3. Responsabilidades
+1. **Control flow is outside the LLM.** AgentManager controls iterations and lifecycle transitions. An LLM response cannot extend limits, grant permissions, or take control of the workflow.
+2. **Agents are specialized, stateless implementations.** An agent performs one unit of work per `Agent.execute()` invocation and uses only the capabilities exposed by `AgentRuntime`.
+3. **Authority is explicit.** Orchestrator authorizes and coordinates actions; ToolManager executes authorized tools; ExecutionController handles isolated code/process execution.
+4. **Single ownership of data.** Each component owns its state and repository. AgentManager stores its own execution state and references external records rather than duplicating them.
+5. **Immutable execution inputs.** An execution uses a fixed snapshot of its agent definition, implementation, contracts, model selection, effective configuration, limits, policy references, and context reference. Current authorization and security revocations always take precedence.
+6. **Uncertainty is not success or failure.** An operation with an unknown outcome is reconciled; it is never blindly repeated.
+7. **Asynchronous lifecycle.** A caller receives an `execution_id` and can query, cancel, suspend, or resume the execution through the public API.
 
-### 3.1 Responsabilidades de AgentManager
+## 3. Scope and responsibilities
 
-`AgentManager`:
+### 3.1 AgentManager owns
 
-1. Recibe solicitudes de invocación autorizadas por `Orchestrator`.
-2. Obtiene las definiciones e implementaciones de agentes disponibles y compatibles.
-3. Comprueba contratos, versiones y capacidades requeridas.
-4. Fija la configuración efectiva de la invocación.
-5. Solicita a `ContextBuilder` un contexto coherente, suficiente y autorizado.
-6. Solicita a `ModelSelector` la selección de un modelo compatible.
-7. Crea y administra una instancia exclusiva de `AgentRuntime`.
-8. Invoca el agente de forma asíncrona.
-9. Gestiona las llamadas al LLM y las solicitudes de herramientas.
-10. Aplica límites específicos de invocación y agente.
-11. Administra concurrencia, cancelación, timeouts y errores.
-12. Valida técnicamente el `AgentResult`.
-13. Gestiona operaciones pendientes antes de cerrar la invocación.
-14. Registra el estado, las versiones, las referencias de contexto, las interacciones y el resultado.
-15. Publica eventos significativos de progreso y finalización.
-16. Devuelve el resultado al `Orchestrator`.
+- Accepting and validating execution requests.
+- Resolving the selected agent definition and implementation through AgentRegistry.
+- Coordinating context construction through ContextBuilder.
+- Fixing the execution snapshot.
+- Creating and coordinating an `AgentRuntime` for the execution.
+- Invoking `Agent.execute()` for each unit of work.
+- Controlling iterations and counting LLM calls, actions, tool calls, invalid-response corrections, elapsed time, and output size.
+- Validating agent results and structured LLM responses against versioned contracts.
+- Submitting validated action proposals to Orchestrator.
+- Tracking action outcomes returned through Orchestrator.
+- Managing execution states, checkpoints, cancellation, suspension, and authorized resumption.
+- Persisting execution-owned data and assembling partial/final results.
+- Publishing lifecycle events through Transactional Outbox.
+- Providing read-only execution diagnostics.
 
-### 3.2 Responsabilidades excluidas
+### 3.2 AgentManager does not own
 
-`AgentManager` no:
+- Global project planning, task dependency planning, or global scheduling.
+- Authorization or policy decisions for actions.
+- Tool execution.
+- Generated-code execution, process isolation, or Docker lifecycle.
+- LLM provider connections, provider retries, or provider-specific internals.
+- Context construction or context persistence.
+- Global platform lifecycle or global resource budgeting.
+- Business-level locking or conflict resolution for projects, tasks, and artifacts.
+- Automatic replay of operations with `UNKNOWN` outcomes.
 
-- Planifica tareas ni administra dependencias entre tareas.
-- Decide prioridades globales o concurrencia global del proyecto.
-- Autoriza operaciones de herramientas.
-- Ejecuta directamente herramientas.
-- Ejecuta código generado, instalaciones o pruebas en Docker.
-- Aplica reglas de negocio propias del proyecto.
-- Aprueba requisitos, arquitectura, artefactos o propuestas.
-- Decide por sí solo la recuperación global después de un reinicio.
-- Construye directamente el contexto ni accede a sus fuentes.
+## 4. Relationships with platform components
 
-## 4. Agentes y definiciones
+| Component | Responsibility and interaction |
+|---|---|
+| AgentRegistry | Maintains separate registries for AgentDefinition and versioned Agent implementations; resolves compatible versions. |
+| ContextBuilder | Builds and owns the validated AgentContext. AgentManager stores the resulting context reference and snapshot metadata. |
+| LLMService | Executes LLM requests and owns provider-level retries and technical request lifecycle. |
+| Orchestrator | Authorizes and coordinates action proposals, dependencies, ordering, approval, and execution decisions. |
+| ToolManager | Executes tools after authorization through Orchestrator. It does not authorize actions. |
+| ExecutionController | Executes generated code and processes in isolated environments. |
+| ResourceManager | Owns global budgets, reservations, availability, and resource reconciliation. |
+| PlatformLifecycleManager | Coordinates platform startup, shutdown, and global recovery. |
+| Event infrastructure | Provides Transactional Outbox and event delivery guarantees. |
 
-### 4.1 Contrato común
+AgentManager may coordinate with these components through direct calls when an immediate response is required and through events for asynchronous state changes. Events communicate facts; they never grant authority.
 
-Los agentes implementan un contrato común asíncrono:
+## 5. Agent definition, implementation, and runtime
 
-```python
-class Agent(Protocol):
-    def get_id(self) -> str: ...
-    def get_capabilities(self) -> AgentCapabilities: ...
+### 5.1 AgentRegistry
 
-    async def execute(
-        self,
-        task: AgentTask,
-        context: AgentContext,
-        runtime: AgentRuntime,
-    ) -> AgentResult: ...
-```
+AgentRegistry maintains two logically separate registries:
 
-El contrato exacto de tipos y métodos se especifica en `agent-manager-interface.md`.
+- **AgentDefinition:** declarative role, responsibilities, capabilities, configuration, and constraints.
+- **Agent implementation:** executable implementation, identifier, version, and supported contract versions.
 
-### 4.2 Definición e implementación
+AgentRegistry validates compatibility between the selected definition and implementation. AgentManager fixes the resolved identifiers and versions in the execution snapshot. Registry updates do not alter active executions.
 
-Se mantienen separados:
+### 5.2 Agent contract
 
-- `AgentDefinition`: describe el rol, instrucciones, capacidades, herramientas permitidas y esquema de salida.
-- Implementación de `Agent`: proporciona los mecanismos técnicos para ejecutar el comportamiento definido.
+An agent is a specialized, stateless implementation exposing an asynchronous operation conceptually equivalent to:
 
-Una implementación genérica puede servir a varias definiciones. No se creará necesariamente una clase Python por cada rol. Las implementaciones especializadas solo se incorporarán cuando exista una necesidad técnica o funcional justificada.
+`execute(task, context, runtime) -> AgentResult`
 
-La implementación no debe incorporar condiciones específicas por `agent_id` para distinguir roles cuando esas diferencias pertenecen a `AgentDefinition`.
+Each invocation performs one unit of work within an AgentManager-controlled iteration. AgentManager may invoke the same implementation repeatedly, passing the appropriate context and confirmed results from previous work.
 
-### 4.3 Registros
+The agent does not own the global iteration loop and cannot change execution limits or invoke platform tools directly.
 
-`AgentRegistry` mantiene dos registros diferenciados:
+### 5.3 AgentRuntime
 
-- Registro de definiciones y sus versiones.
-- Registro de implementaciones y sus versiones.
+AgentRuntime is a restricted capability interface associated with one execution. Its initial public operations are:
 
-Cada definición declara explícitamente qué implementaciones y versiones son compatibles. `AgentManager` selecciona una versión permitida y la fija para la invocación. No se sustituye silenciosamente una implementación si la elegida falla.
+- `request_llm(...)`: submit an LLM request through LLMService.
+- `propose_action(...)`: submit a structured action proposal for AgentManager validation.
 
-Las nuevas implementaciones se validan mediante contrato, compatibilidad, capacidades, seguridad, pruebas y configuración compatible, y requieren aprobación humana antes de activarse.
+`propose_action` does not execute a tool. AgentManager validates the proposal and forwards it to Orchestrator. Orchestrator makes authorization and coordination decisions; ToolManager executes authorized tools.
 
-## 5. Configuración efectiva de la invocación
+AgentRuntime does not expose provider credentials, direct ToolManager access, direct ExecutionController access, authorization bypasses, or methods to modify execution limits and policies. Each operation is bound to the execution identity and is subject to AgentManager accounting and validation.
 
-Antes de iniciar el agente, `AgentManager` fija una configuración inmutable que incluye, como mínimo:
+## 6. Execution control flow
 
-- Versión de `AgentDefinition`.
-- Versión de implementación.
-- Versiones de `AgentTask` y de los contratos de entrada y salida.
-- Asignación y versión del modelo LLM.
-- Configuración y herramientas permitidas.
-- Límites específicos y configuración aplicable.
+### 6.1 High-level flow
 
-La asignación de modelo es independiente de `AgentDefinition`. `AgentModelAssignment` determina la asignación; `ModelRegistry` aporta la definición y capacidades del modelo; `ModelSelector` comprueba compatibilidad y selecciona el modelo.
+1. A caller invokes `execute_agent`.
+2. AgentManager validates the request and obtains the agent definition and implementation from AgentRegistry.
+3. AgentManager requests context construction from ContextBuilder.
+4. AgentManager obtains required resources from ResourceManager.
+5. AgentManager creates and persists the immutable execution snapshot and initial state.
+6. ExecutionCoordinator starts an iteration and invokes `Agent.execute(task, context, runtime)`.
+7. The agent uses `runtime.request_llm` and/or `runtime.propose_action`.
+8. LLMService returns a structured, versioned LLMResponse. AgentManager accounts for calls and validates the response.
+9. AgentManager validates action proposals and submits the complete proposal set to Orchestrator.
+10. Orchestrator authorizes, rejects, orders, schedules, or requests approval for proposals. ToolManager executes authorized tools; ExecutionController is used for isolated code/process execution when appropriate.
+11. AgentManager records individual outcomes and confirmed results.
+12. ExecutionCoordinator decides whether to begin another iteration, wait, suspend, or finish.
+13. ExecutionResultAssembler builds partial or final results. State changes and events are persisted consistently.
 
-Un cambio de configuración publicado durante una invocación no modifica esa invocación. Los modelos alternativos solo se utilizan si estaban previamente configurados y son compatibles; cualquier fallback queda registrado.
+### 6.2 LLM response types
 
-## 6. Construcción del contexto
+`LLMResponse` uses an explicit, versioned discriminator. The initial types are:
 
-`AgentManager` solicita el contexto a `ContextBuilder`; no lo construye directamente ni accede a las fuentes de información.
+- `FINAL_RESPONSE`: a candidate final response for the agent's unit of work.
+- `ACTION_PROPOSAL`: one or more structured action proposals.
+- `CONTINUE`: more reasoning or another step is required.
+- `ERROR`: the LLM interaction returned an error representation.
 
-`ContextBuilder` devuelve un `AgentContext` validado e inmutable, coherente con la tarea, el proyecto, los permisos y los límites del modelo. El contexto se asocia a la invocación y se entrega al agente junto con `AgentTask` y `AgentRuntime`.
+The discriminator is never inferred from free-form text. Schema, required fields, version, and allowed values are validated. Technical LLM failures are distinguished from malformed or contract-invalid responses. A response cannot modify authorization, configuration, or limits.
 
-Si no puede construirse un contexto coherente y suficiente, la invocación se rechaza antes de ejecutar el agente. No se completan datos ausentes mediante suposiciones.
+`LLMResponse`, `AgentResult`, and `AgentExecutionResult` represent three different levels and must not be conflated.
 
-Se conservan referencias y metadatos suficientes para trazabilidad y eventual reconstrucción, conforme a las políticas de retención y protección de datos.
+### 6.3 Action outcomes
 
-## 7. AgentRuntime
+Each action proposal has an individual outcome:
 
-### 7.1 Propósito
+- `COMPLETED`
+- `REJECTED`
+- `FAILED`
+- `WAITING_APPROVAL`
+- `NOT_EXECUTED`
+- `UNKNOWN`
 
-`AgentRuntime` es una interfaz de plataforma que ofrece al agente capacidades limitadas para solicitar operaciones durante su ejecución. Es independiente y no obliga a heredar de una clase base.
+Partial success is supported. A rejected or failed proposal does not automatically fail the whole execution; AgentManager evaluates whether the agent can continue under the applicable policy. `WAITING_APPROVAL` suspends reasoning: no new LLM calls or substitute actions are started until Orchestrator supplies the approval decision. `UNKNOWN` requires reconciliation and is never automatically replayed.
 
-`AgentManager` crea o proporciona una instancia temporal y exclusiva por invocación.
+## 7. Execution limits
 
-### 7.2 Operaciones iniciales
+The platform provides defaults and maximum permitted values. An execution may use more restrictive values or permitted overrides within platform maxima. Neither the agent nor the LLM may increase them.
 
-- `request_llm(request: LLMRequest) -> LLMResponse`
-- `request_tool(request: ToolRequest) -> ToolResult`
+| Limit | Meaning |
+|---|---|
+| `max_iterations` | Maximum AgentManager-controlled iterations. |
+| `max_llm_calls` | Maximum LLM requests attributed to the execution. |
+| `max_actions` | Maximum action proposals processed/accepted for processing under the execution policy. |
+| `max_execution_time` | Maximum elapsed execution duration. |
+| `max_tool_calls` | Maximum concrete tool-call requests. |
+| `max_invalid_response_corrections` | Maximum corrective attempts for contract-invalid responses. |
+| `max_output_size` | Maximum permitted output size. |
 
-No expone persistencia, archivos, bases de datos, estado interno de la invocación, contadores, límites restantes, servicios internos ni acceso directo a herramientas.
+`max_actions` and `max_tool_calls` are distinct: a proposal need not become a tool call. Counters and precise counting points must be defined in the interface specification.
 
-### 7.3 Llamadas LLM
+If a limit is reached and the agent has already completed successfully, the execution may finish as `COMPLETED`. If further work is required, it finishes as `LIMIT_REACHED` and retains available partial results.
 
-El agente puede solicitar varias llamadas LLM según su comportamiento. `AgentManager` controla y contabiliza cada solicitud, aplica límites y valida la respuesta normalizada antes de devolverla.
+## 8. State model
 
-`LLMService` y sus adaptadores aíslan los detalles de cada proveedor. El agente no conoce endpoints, credenciales ni formatos específicos de proveedores.
+### 8.1 Execution states
 
-En el MVP, `request_llm` devuelve la respuesta completa; el streaming queda como posible evolución.
+- `REQUESTED`
+- `INITIALIZING`
+- `BUILDING_CONTEXT`
+- `RUNNING`
+- `WAITING_APPROVAL`
+- `WAITING_RESOURCE`
+- `SUSPENDED`
+- `COMPLETED`
+- `FAILED`
+- `LIMIT_REACHED`
+- `CANCELLED`
+- `UNKNOWN`
 
-### 7.4 Solicitudes de herramientas
+Terminal states: `COMPLETED`, `FAILED`, `LIMIT_REACHED`, `CANCELLED`. `UNKNOWN` requires reconciliation and is not treated as a safely completed terminal outcome. `WAITING_APPROVAL` prohibits further LLM reasoning. `WAITING_RESOURCE` may resume when ResourceManager confirms availability. `SUSPENDED` is non-terminal.
 
-El flujo es:
+### 8.2 Invocation result versus execution state
 
-1. El agente construye un `ToolRequest`.
-2. `AgentManager` valida estructura, contrato, versión, argumentos y límites.
-3. `Orchestrator` autoriza o rechaza la operación.
-4. Si está autorizada, `ToolManager` la ejecuta.
-5. `ToolResult` vuelve a `AgentManager` y se entrega al agente.
-
-`ToolManager` no autoriza. `AgentManager` no puede omitir al `Orchestrator`. Una solicitud rechazada se devuelve mediante un resultado normalizado que el agente puede gestionar.
-
-### 7.5 Identificadores y aislamiento
-
-La plataforma genera `llm_request_id` para cada llamada LLM. `tool_call_id` forma parte de `ToolRequest`, pero `AgentManager` valida su unicidad y asociación. Ambos quedan vinculados a `agent_invocation_id`, `ExecutionContext` y `correlation_id`.
-
-Las solicitudes LLM y de herramientas pueden ser concurrentes si se respetan límites y dependencias. Una operación que dependa del resultado de otra debe esperar a que ese resultado esté disponible.
-
-La instancia de `AgentRuntime` no se comparte entre invocaciones y se invalida al finalizar, cancelar o expirar la invocación.
-
-## 8. Ciclo de vida de una invocación
-
-### 8.1 Preparación y validación
-
-1. `Orchestrator` solicita una invocación autorizada.
-2. `AgentManager` recibe `AgentTask` y `ExecutionContext`.
-3. Consulta `AgentRegistry` para obtener definiciones e implementaciones compatibles.
-4. Comprueba contratos, versiones y capacidades.
-5. Fija las versiones y la configuración efectiva.
-6. Solicita el contexto a `ContextBuilder`.
-7. Selecciona el modelo mediante `ModelSelector`.
-8. Prepara los recursos necesarios y `AgentRuntime`.
-
-No se ejecuta el agente hasta que todas las dependencias estén validadas y fijadas. Si falla una comprobación, `AgentManager` rechaza la invocación y comunica el error al `Orchestrator`.
-
-### 8.2 Inicio persistente
-
-Antes de ejecutar el agente:
-
-1. Registra persistentemente el inicio de la invocación y sus referencias/versiones.
-2. Publica `AgentInvocationStarted` mediante `EventPublisher`.
-3. Crea la instancia exclusiva de `AgentRuntime`.
-4. Entrega `AgentTask`, `AgentContext` y `AgentRuntime` al agente.
-5. Invoca `Agent.execute()` de forma asíncrona.
-6. Activa el control de tiempo, límites, concurrencia y cancelación.
-
-El registro persistente previo a la ejecución evita que una interrupción deje una invocación sin trazabilidad.
-
-### 8.3 Ejecución e interacciones
-
-Durante `Agent.execute`, el agente puede solicitar llamadas LLM y herramientas a través de `AgentRuntime`. `AgentManager` valida, contabiliza y controla cada operación.
-
-Los eventos de progreso se publican para hitos significativos, por ejemplo:
-
-- Invocación iniciada.
-- Contexto preparado.
-- Llamada LLM iniciada o finalizada.
-- Solicitud de herramienta y resultado.
-- Corrección de respuesta inválida.
-- Finalización, fallo o cancelación.
-
-No se publica cada token LLM. `AgentManager` no depende de la interfaz de usuario.
-
-### 8.4 Finalización y validación
-
-Cuando el agente devuelve `AgentResult`:
-
-1. `AgentManager` impide nuevas solicitudes mediante `AgentRuntime`.
-2. Valida estructura, estados, esquemas, versiones, referencias y trazabilidad.
-3. Comprueba coherencia con la tarea y la invocación.
-4. Si procede, solicita una corrección limitada ante una respuesta inválida.
-5. Gestiona las operaciones pendientes.
-6. Persiste resultado, errores y metadatos.
-7. Publica el evento final.
-8. Invalida `AgentRuntime`.
-9. Devuelve el resultado validado al `Orchestrator`.
-
-La validación de `AgentManager` es técnica. La evaluación semántica, la viabilidad, las reglas de negocio, los efectos y las aprobaciones corresponden al `Orchestrator` y a los servicios de aplicación.
-
-### 8.5 Operaciones pendientes
-
-La invocación no se considera cerrada mientras existan operaciones pendientes que puedan afectar al sistema.
-
-`AgentManager`:
-
-- Impide nuevas solicitudes del agente.
-- Espera la terminación cuando sea seguro.
-- Solicita cancelación cuando corresponda y sea posible.
-- Comprueba el estado real de las operaciones externas.
-- Registra resultados parciales y estados inciertos.
-- Cierra la invocación cuando el estado de las operaciones está suficientemente determinado o documentado.
-
-Una solicitud de cancelación no demuestra que la operación haya terminado. Tampoco se asume que un timeout haya detenido un proceso externo.
-
-## 9. Estados, errores y límites
-
-### 9.1 Estados del resultado
-
-`AgentResult.status` utiliza:
+`AgentResult` describes one `Agent.execute()` invocation. Its existing status vocabulary is preserved:
 
 - `SUCCESS`
 - `FAILED`
 - `CANCELLED`
 - `TIMEOUT`
 
-Los resultados parciales pueden conservarse en output, artefactos y errores. No se introduce `PARTIAL_SUCCESS`.
+`AgentExecutionStatus` describes the complete AgentManager execution. A successful AgentResult does not imply that the overall execution is complete; further iterations may be required. AgentManager alone determines the global execution status.
 
-### 9.2 Tratamiento
+### 8.3 State consistency
 
-- **Éxito:** devuelve el resultado validado.
-- **Fallo:** registra el error, conserva resultados parciales y devuelve `FAILED`.
-- **Cancelación:** impide nuevas solicitudes, gestiona operaciones pendientes y devuelve `CANCELLED`.
-- **Timeout:** gestiona operaciones pendientes, registra incertidumbres y devuelve `TIMEOUT`.
+State transitions are validated and persisted with optimistic versioning using `execution_version`. Invalid or stale transitions are rejected. A state change and its corresponding event are committed through the Transactional Outbox pattern.
 
-En todos los casos, el `Orchestrator` recibe la información disponible y decide cómo continuar: reintentar, iniciar una nueva invocación, bloquear la tarea o solicitar intervención humana.
+## 9. Snapshot, context, and persistence
 
-Los errores se normalizan mediante `PlatformError`. `LLMService` gestiona errores del proveedor; `AgentManager`, errores del ciclo de invocación, límites, contratos y resultados; `ContextBuilder`, errores de construcción del contexto; `ToolManager`, errores de ejecución de herramientas; y `Orchestrator`, coordinación y recuperación global.
+### 9.1 AgentExecutionSnapshot
 
-No se repiten automáticamente operaciones externas potencialmente no idempotentes cuando su resultado sea incierto.
+The immutable snapshot contains, at minimum:
 
-### 9.3 Límites
+- AgentDefinition identifier and version.
+- Agent implementation identifier and version.
+- Required contract versions.
+- Selected model and relevant capability information.
+- Effective agent/execution configuration.
+- Effective execution limits.
+- Policy references and versions.
+- Context identifier and version from ContextBuilder.
+- Relevant timestamps and snapshot identity.
 
-`AgentManager` aplica límites específicos por invocación/agente, incluyendo:
+The snapshot supports reproducibility but does not freeze authorization. Current permissions and security revocations always apply.
 
-- Tiempo máximo de invocación.
-- Número máximo de llamadas LLM.
-- Número máximo de solicitudes de herramientas.
-- Número máximo de correcciones ante respuestas inválidas.
-- Tamaño máximo de salida.
-- Cancelación.
+### 9.2 AgentExecutionRepository
 
-Los límites específicos no pueden superar los límites globales definidos por la plataforma. `Orchestrator` y los componentes de ejecución mantienen los límites globales correspondientes.
+AgentManager owns `AgentExecutionRepository`, an abstraction for execution-owned persistence. SQLite is the initial implementation, not a dependency of the domain or application contracts.
 
-## 10. Concurrencia y asincronía
+Persist execution identity and state, `execution_version`, snapshot references/data, iteration records, confirmed checkpoints, invocation results, consumed counters, suspension/cancellation requests, error metadata, references to external operation records, and timestamps.
 
-La interfaz de agentes y `AgentManager` es asíncrona (`async`), usando `asyncio` para operaciones de I/O.
+AgentManager does not duplicate ContextBuilder contexts, LLMService request records, Orchestrator authorization/operation records, or ToolManager execution records. It stores identifiers and references needed to query the owning component.
 
-`AgentManager` puede administrar varias invocaciones simultáneas, pero:
+## 10. Checkpoints and recovery
 
-- El `Orchestrator` y el planificador deciden qué tareas se ejecutan en paralelo.
-- `AgentManager` no planifica ni administra dependencias entre tareas.
-- Los límites globales y específicos se aplican conjuntamente.
-- No se comparte estado mutable entre invocaciones.
-- Operaciones concurrentes dentro de una invocación tienen identificadores y trazabilidad propios.
-- Código CPU intensivo y ejecución de código generado se delegan a mecanismos especializados.
+### 10.1 Checkpoint points
 
-La cancelación es controlada: se impiden nuevas solicitudes, se intenta cancelar lo pendiente, se verifica el estado externo y se conservan los resultados parciales. No se presupone que la cancelación haya tenido éxito.
+Persist explicit, versioned checkpoints at relevant boundaries:
 
-Los timeouts son jerárquicos: llamada de proveedor en `LLMService`, invocación en `AgentManager` y ejecución global en `Orchestrator`.
+1. Execution initialization: initial state and snapshot.
+2. Iteration start: iteration identity and state.
+3. Agent invocation completion: AgentResult.
+4. Action submission: proposal identifiers and correlation references.
+5. Action outcome receipt: individual confirmed outcomes.
+6. Execution completion: final result and terminal state.
 
-## 11. Persistencia, trazabilidad y recuperación
+Checkpoints store structured metadata and references, not indiscriminate full LLM conversations.
 
-`AgentManager` no accede directamente a la base de datos. Utiliza interfaces y servicios/repositorios de la plataforma.
+### 10.2 Recovery authority
 
-Se conserva como mínimo:
+- PlatformLifecycleManager detects incomplete executions during platform recovery.
+- Orchestrator decides whether an execution should be resumed, reinvoked, left waiting, or sent for intervention.
+- AgentManager executes only the authorized recovery decision.
+- ExecutionRecoveryService inspects local persisted state, validates checkpoints and preconditions, identifies uncertainty, and prepares evidence. It does not decide global recovery.
 
-- Identificador y estado de la invocación.
-- Tarea y agente asociados.
-- Versiones de definición e implementación.
-- Versiones de contratos y esquemas.
-- Modelo y versión utilizados, incluyendo fallback.
-- Referencias y metadatos del contexto.
-- Llamadas LLM y solicitudes de herramientas.
-- Resultado, errores y resultados parciales.
-- Fechas e identificadores de trazabilidad.
+Automatic resumption is allowed only for confirmed checkpoints whose preconditions remain valid and when authorized by the platform recovery decision. `UNKNOWN` operations require reconciliation. Pending approvals remain waiting until Orchestrator resolves them.
 
-No es obligatorio almacenar todo el contenido de las interacciones LLM. Su retención queda sujeta a políticas de privacidad, seguridad y diagnóstico.
+## 11. Cancellation, suspension, and resumption
 
-Los agentes son stateless. `AgentManager` mantiene estado operativo de invocaciones activas y la persistencia conserva información para trazabilidad y recuperación.
+### 11.1 Cancellation
 
-### Recuperación tras reinicio
+`cancel_execution` records an idempotent cancellation request, prevents new iterations and proposals, requests cancellation from LLMService and Orchestrator for pending operations, waits for confirmations where possible, reconciles uncertain outcomes, and releases execution reservations. `CANCELLED` is assigned only when the execution state is consistent. Otherwise, the execution remains/reports `UNKNOWN` pending reconciliation. Completed actions are not automatically rolled back.
 
-`AgentManager` no reanuda automáticamente invocaciones interrumpidas.
+### 11.2 Suspension and resumption
 
-`PlatformLifecycleManager` detecta invocaciones incompletas y operaciones externas potencialmente activas o inciertas. Después, `Orchestrator` decide si corresponde recuperar, iniciar una nueva invocación o solicitar intervención humana. `AgentManager` ejecuta únicamente la acción autorizada.
+Suspension stops new iterations and proposals and persists a safe checkpoint. In-flight operations must reach a known state or be reconciled. `SUSPENDED` is non-terminal.
 
-Reanudar una invocación no equivale a ejecutar el agente desde cero: antes de decidirlo debe existir información suficiente para determinar si la recuperación es segura.
+Resumption is allowed only when the blocking condition is resolved, required resources and preconditions are available, and the applicable authority has approved continuation. A `WAITING_APPROVAL` execution resumes only after the decision is received from Orchestrator. Terminal executions cannot be resumed.
 
-## 12. Relación con otros componentes
+## 12. Concurrency and resources
 
-| Componente | Colaboración con AgentManager |
-|---|---|
-| Orchestrator | Autoriza y solicita invocaciones; recibe resultados; decide recuperación y continuación. |
-| AgentRegistry | Proporciona definiciones e implementaciones versionadas. |
-| ContextBuilder | Construye y valida `AgentContext`. |
-| ModelSelector | Selecciona un modelo compatible según asignación y capacidades. |
-| LLMService | Ejecuta solicitudes LLM mediante adaptadores de proveedor. |
-| ToolManager | Ejecuta herramientas previamente autorizadas por Orchestrator. |
-| EventPublisher | Publica eventos de progreso y finalización. |
-| PlatformLifecycleManager | Detecta invocaciones incompletas durante el arranque y coordina recuperación. |
-| ExecutionController | Ejecuta código, instalaciones y pruebas en entornos aislados; no administra invocaciones LLM del agente. |
+Each execution has its own `execution_id`, context reference, snapshot, counters, and state. Multiple executions of the same agent are allowed subject to ResourceManager limits.
 
-## 13. Separación respecto a ExecutionController
+Optimistic concurrency uses `execution_version`. ResourceManager owns global budgets, availability, reservations, expiry, and reservation reconciliation. Reservations are associated with `execution_id`, acquired for required phases, and released when no longer needed. Resources not required during a prolonged approval wait are released; no permanent reservation is held solely because approval is pending.
 
-`AgentManager` controla la ejecución del razonamiento del agente y sus interacciones con LLM y herramientas.
+AgentManager does not implement global business locks. Components owning projects, tasks, and artifacts detect and resolve their own conflicts.
 
-`ExecutionController` controla la ejecución de código generado, instalaciones, procesos y pruebas en Docker.
+## 13. Errors and retry policy
 
-Cuando un agente necesita ejecutar código, lo solicita como herramienta. El `Orchestrator` coordina y autoriza; `ExecutionController` realiza la ejecución. No se mezclan el ciclo de razonamiento del agente y la ejecución de código.
+### 13.1 Error categories
 
-## 14. Pruebas
+- `CONFIGURATION_ERROR`
+- `CONTEXT_ERROR`
+- `LLM_ERROR`
+- `INVALID_RESPONSE`
+- `ORCHESTRATION_ERROR`
+- `EXECUTION_ERROR`
+- `RESOURCE_ERROR`
+- `INTERNAL_ERROR`
 
-La validación de `AgentManager` debe incluir, como mínimo:
+Errors identify category, originating component, controlled technical details, and recovery classification without exposing secrets or unnecessary sensitive content.
 
-- Cumplimiento del contrato común de `Agent`.
-- Compatibilidad entre definiciones, implementaciones y versiones.
-- Fijación inmutable de configuración.
-- Construcción y rechazo de contextos inválidos.
-- Límites de llamadas LLM, herramientas, tiempo y correcciones.
-- Autorización obligatoria de herramientas por `Orchestrator`.
-- Aislamiento de `AgentRuntime` entre invocaciones.
-- Concurrencia y cancelación.
-- Timeouts y operaciones externas inciertas.
-- Validación de resultados y conservación de resultados parciales.
-- Persistencia previa al inicio y trazabilidad.
-- Recuperación después de reinicios sin reanudación automática.
-- Pruebas con dobles para no depender de Ollama, proveedores reales o Docker en pruebas unitarias.
+An **operation error** affects an individual operation; the overall execution may continue. An **execution error** prevents the overall execution from continuing and may result in `FAILED`, unless `UNKNOWN`, `LIMIT_REACHED`, or another more accurate status applies. AgentManager does not repair errors owned by other components.
 
-## 15. Decisiones pendientes de implementación
+### 13.2 Retry ownership
 
-Se concretarán durante la implementación, sin alterar las responsabilidades acordadas:
+- Technical retries belong to the component performing the operation, such as LLMService or ContextBuilder.
+- A new reasoning iteration belongs to AgentManager and is not equivalent to repeating a previous action.
+- Re-execution of an action is governed by Orchestrator and the owning application service, including idempotency and reconciliation.
+- `UNKNOWN` outcomes are never automatically retried.
+- Invalid-response corrections are bounded by `max_invalid_response_corrections`.
+- All retries and new iterations remain subject to execution time, call, action, and resource limits.
 
-- Valores iniciales de límites y timeouts.
-- Catálogos y esquemas concretos de capacidades.
-- Detalles de persistencia y repositorios.
-- Política de retención de contenido de interacciones LLM.
-- Estrategia concreta para comprobar operaciones externas inciertas.
-- Catálogo de eventos y payloads.
-- Mecanismo técnico de invalidación de `AgentRuntime`.
+## 14. Security and isolation
 
-## 16. Resumen
+Each execution is isolated by `execution_id`. One execution cannot access another execution's private context, results, or resources. Operations retain the originating identity and authorization context. Permissions are checked at action time; revocations prevent subsequent operations that rely on revoked permissions. AgentManager uses central authorization mechanisms and does not implement a duplicate authorization system.
 
-`AgentManager` es el administrador técnico de las invocaciones de agentes. Mantiene separados el comportamiento especializado del agente y los mecanismos de plataforma, controla todas las interacciones LLM y de herramientas mediante `AgentRuntime`, fija versiones y configuración, aplica límites, valida resultados y conserva trazabilidad.
+Prompts, complete private model messages, credentials, and secrets are excluded from ordinary events and logs. `execution_id` and `correlation_id` support traceability. AgentManager's logical isolation does not replace ExecutionController's process/container isolation.
 
-El `Orchestrator` conserva la autoridad operativa y funcional: autoriza invocaciones y herramientas, coordina el flujo global y decide cómo continuar ante resultados, fallos o recuperación.
+## 15. Events and observability
+
+Use direct calls where an immediate result is required and asynchronous events for lifecycle facts. Publish through Transactional Outbox after the associated state change is persisted. Consumers must be idempotent. Events include `execution_id`, `correlation_id`, event identity, schema version, and relevant state/version metadata. They must not contain full prompts, complete LLM messages, secrets, or unnecessary sensitive data.
+
+Initial event catalogue:
+
+- `AGENT_EXECUTION_REQUESTED`
+- `AGENT_EXECUTION_STARTED`
+- `AGENT_ITERATION_STARTED`
+- `AGENT_ITERATION_COMPLETED`
+- `AGENT_ACTIONS_SUBMITTED`
+- `AGENT_ACTIONS_COMPLETED`
+- `AGENT_APPROVAL_REQUIRED`
+- `AGENT_EXECUTION_SUSPENDED`
+- `AGENT_EXECUTION_RESUMED`
+- `AGENT_EXECUTION_COMPLETED`
+- `AGENT_EXECUTION_FAILED`
+- `AGENT_EXECUTION_CANCELLED`
+- `AGENT_EXECUTION_UNKNOWN`
+- `AGENT_EXECUTION_LIMIT_REACHED`
+
+`AgentExecutionDiagnosticService` is read-only. It exposes status, iteration history, LLM call metadata, action outcomes, consumed limits/resources, errors, pending approvals, checkpoints, snapshot metadata, and timing. It cannot mutate state, cancel, retry, resume, or execute actions.
+
+## 16. Public API
+
+The initial asynchronous public API is:
+
+- `execute_agent`
+- `get_execution`
+- `get_execution_status`
+- `get_execution_result`
+- `cancel_execution`
+- `suspend_execution`
+- `resume_execution`
+
+`execute_agent` returns an `execution_id` without waiting for the full execution. Query operations are read-only. Control operations validate state and are idempotent where applicable. Terminal executions cannot be resumed. Approval resolution is received through Orchestrator, not by bypassing it through AgentManager's public API.
+
+## 17. Internal organization
+
+AgentManager is the public facade. Its initial internal components are:
+
+- **ExecutionCoordinator:** coordinates the execution loop, invocations, iterations, and interactions with external components.
+- **ExecutionStateManager:** validates and manages state transitions and optimistic versions.
+- **ExecutionRecoveryService:** inspects local state and coordinates authorized local recovery.
+- **ExecutionResultAssembler:** assembles partial and final structured results without another LLM call.
+- **AgentExecutionRepository:** persists and retrieves AgentManager-owned execution data.
+- **AgentExecutionDiagnosticService:** provides read-only diagnostics.
+
+Do not introduce additional internal components without a demonstrated need. Dependencies should be expressed through interfaces to support independent testing and implementation substitution.
+
+## 18. AgentExecutionResult
+
+`AgentExecutionResult` is immutable once the execution reaches a final result. It contains:
+
+- `execution_id`
+- `status`
+- `final_response`, when available
+- `partial_results`
+- structured `execution_summary`
+- iteration count
+- LLM call summary
+- action summary
+- errors
+- configuration/snapshot reference
+- `context_id`
+- lifecycle timestamps
+
+Partial results may be queried during an active execution but are not represented as a final result until execution completion. ExecutionResultAssembler builds the summary from persisted structured data; it does not invoke an LLM.
+
+## 19. Platform lifecycle integration
+
+PlatformLifecycleManager coordinates global startup, shutdown, and recovery. During shutdown, AgentManager stops accepting new executions, handles active executions according to the shutdown policy, persists confirmed checkpoints, releases eligible reservations, and reports when it reaches a safe state. During startup/recovery, it restores local execution state and awaits authorized recovery decisions. It does not independently resume incomplete executions.
+
+## 20. Contract versioning and compatibility
+
+Public contracts are explicitly versioned. Agent implementations declare supported contract versions. AgentRegistry validates definition/implementation compatibility; AgentManager validates required versions before execution. Active executions retain the versions fixed in their snapshot. Breaking changes require a new major contract version. Deprecated versions are marked `DEPRECATED` and are not selected for new executions under the applicable policy; they are not automatically deleted.
+
+This applies at minimum to Agent, AgentRuntime, AgentResult, LLMResponse, AgentExecutionResult, and public API request/response contracts.
+
+## 21. Decisions retained from version 0.1
+
+The following previously approved concepts remain valid: AgentDefinition is separate from implementation; AgentRegistry maintains both; AgentRuntime mediates agent capabilities; Orchestrator authorizes actions; ToolManager executes tools; ExecutionController handles generated code and isolated processes; AgentManager does not own global recovery decisions; PlatformLifecycleManager coordinates platform lifecycle; execution limits, concurrency, cancellation, timeouts, and structured results are enforced; and AgentManager remains separate from global project planning.
+
+## 22. Out of scope for this baseline
+
+The following are not specified as implementation choices by this document: a distributed multi-node execution engine, a dynamic plugin system for agents, automatic replay of uncertain operations, a global business-lock manager, or a particular database beyond the initial SQLite implementation behind the repository abstraction.

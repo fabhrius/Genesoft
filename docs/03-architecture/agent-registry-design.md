@@ -1,325 +1,517 @@
-# AgentRegistry — Diseño arquitectónico
+# Agent Registry --- Architecture Design
 
-**Versión:** 0.1  
-**Fecha:** 2026-12-12  
-**Estado:** Borrador para revisión  
-**Ubicación prevista:** `docs/03-architecture/agent-registry-design.md`
+**Project:** AI-Software-Development-Team\
+**Document:** Agent Registry Architecture Design\
+**Version:** 0.2\
+**Status:** Draft for review\
+**Date:** 2026-12-19
 
-## 1. Propósito
+## 1. Purpose
 
-`AgentRegistry` mantiene el catálogo de definiciones de agentes, implementaciones disponibles y capacidades que la plataforma puede utilizar. También comprueba las compatibilidades declaradas y proporciona a `AgentManager` las referencias concretas necesarias para preparar una invocación.
+This document defines the architectural responsibilities, boundaries,
+components, data concepts, and operational behavior of the Agent
+Registry.
 
-Es un registro de componentes disponibles y aprobados. No es un planificador, un ejecutor de agentes ni un selector de modelos.
+The Agent Registry is the platform catalog and deterministic resolution
+mechanism for agent definitions and implementations. It identifies a
+compatible, exact implementation for a requested agent definition. It
+does not instantiate agents, execute them, grant permissions, or
+coordinate their runtime behavior.
 
-## 2. Principios de diseño
+## 2. Architectural position
 
-- Separación entre definición declarativa e implementación ejecutable.
-- Separación entre capacidades funcionales y capacidades técnicas.
-- Compatibilidad explícita, versionada y verificable.
-- Versiones fijadas durante cada invocación.
-- Cambios controlados y aprobados por los componentes responsables.
-- Trazabilidad de las operaciones mediante el Event Log.
-- Consultas de solo lectura separadas de las operaciones de mantenimiento.
-- Dependencias invertidas: acceso a datos y almacenamiento detrás de repositorios/puertos.
-- Sin carga dinámica externa de plugins en el MVP.
+The principal dependency direction is:
 
-## 3. Responsabilidades
+`AgentManager → AgentRegistry`
 
-### 3.1 Responsabilidades de AgentRegistry
+The AgentManager requests an `AgentResolution` and uses it to create an
+immutable `AgentExecutionSnapshot`. The AgentImplementationLoader
+subsequently obtains and verifies the referenced artifact, and the
+AgentFactory creates the runtime instance under the AgentManager's
+execution flow.
 
-1. Registrar definiciones e implementaciones previamente validadas.
-2. Mantener referencias, versiones y estados de los componentes.
-3. Mantener los catálogos de capacidades funcionales y técnicas.
-4. Consultar versiones disponibles.
-5. Comprobar compatibilidades explícitas.
-6. Resolver las combinaciones compatibles que puede utilizar `AgentManager`.
-7. Proporcionar referencias concretas y versionadas para una invocación.
-8. Registrar los cambios relevantes mediante eventos de auditoría.
+The Agent Registry does not call AgentManager, AgentFactory,
+AgentRuntime, or the Orchestrator to perform execution.
 
-### 3.2 Responsabilidades excluidas
+### 2.1 Responsibilities
 
-`AgentRegistry` no:
+The Agent Registry is responsible for:
 
-- Ejecuta agentes ni gestiona su ciclo de invocación.
-- Selecciona qué agente debe realizar una tarea.
-- Selecciona modelos LLM ni realiza llamadas a proveedores.
-- Construye contextos.
-- Autoriza solicitudes de herramientas.
-- Aprueba nuevas versiones ni activa componentes por iniciativa propia.
-- Decide reintentos o sustituciones automáticas ante fallos.
-- Ejecuta código de implementaciones durante una resolución.
+-   registering versioned agent definitions and implementations;
+-   validating their structure, contracts, capabilities, dependencies,
+    and integrity;
+-   managing definition and implementation lifecycle states;
+-   resolving a request to one exact compatible implementation;
+-   maintaining explicit default-implementation associations;
+-   exposing authorized, paginated catalog queries;
+-   recording operations, validation reports, audit information, and
+    domain events;
+-   diagnosing catalog inconsistencies and supporting controlled
+    recovery.
 
-## 4. Modelo conceptual
+### 2.2 Explicit non-responsibilities
 
-### 4.1 AgentDefinition
+The Agent Registry does not:
 
-Configuración declarativa e independiente de la implementación Python. Incluye:
+-   create agent instances or execution snapshots;
+-   load, execute, or interpret agent code or prompts;
+-   choose tools or grant tool permissions;
+-   authorize execution or infer permissions from catalog visibility;
+-   execute business workflows or coordinate agents;
+-   silently migrate contracts or transform incompatible artifacts;
+-   select the newest implementation automatically;
+-   perform semantic or embedding-based implementation selection;
+-   automatically substitute an implementation after a resolution has
+    been fixed.
 
-- `agent_id`: identificador estable del rol, por ejemplo `architect`.
-- `version`: versión de esta definición.
-- `name` y `description`.
-- `role_instructions`.
-- `capabilities`: capacidades funcionales requeridas, referenciadas desde el catálogo.
-- `allowed_tools`: herramientas que la definición permite solicitar, sujetas siempre a autorización externa.
-- `output_schema`: contrato de salida esperado.
-- `compatible_implementations`: identificadores y versiones exactas de implementaciones admitidas.
-- `status`: estado del ciclo de vida.
+The Orchestrator and central AuthorizationService remain responsible for
+authorization and tool-access control. AgentRuntime is an execution
+environment, not an authority source.
 
-El `agent_id` permanece estable entre versiones. La asignación de modelo se mantiene separada mediante `AgentModelAssignment`. Las instrucciones específicas de una tarea pertenecen a `AgentTask`/`AgentContext`, no a la definición.
+## 3. Core concepts
 
-### 4.2 Implementación Agent
+### 3.1 AgentDefinition
 
-Una implementación es código Python que satisface el contrato común de agente. El registro conserva su identificador, versión, metadatos, capacidades técnicas declaradas, referencias al código y estado.
+An `AgentDefinition` describes the functional and contractual
+requirements of an agent independently of any concrete implementation.
 
-El código ejecutable permanece en el repositorio de la plataforma, versionado con Git. El registro mantiene referencias y metadatos, no copias del código.
+It contains a versioned reference, identity, descriptive metadata,
+lifecycle status, required capabilities, declared dependencies, contract
+version, and audit metadata.
 
-### 4.3 Capacidades funcionales
+A definition does not contain implementation code, a concrete model
+selection, implementation prompts, or an implicit default
+implementation.
 
-Describen qué trabajo necesita realizar un rol. Se mantienen en un catálogo declarativo independiente de las definiciones.
+### 3.2 AgentImplementation
 
-Cada capacidad contiene:
+An `AgentImplementation` is a versioned, immutable implementation
+artifact registered independently from a definition. It declares the
+contract versions it supports, capabilities it provides, dependencies,
+artifact reference, fingerprint, provenance, lifecycle status, and audit
+metadata.
 
-- `capability_id` estable.
-- `name`.
-- `description`.
-- `version`, que representa el contrato semántico.
-- `status`: `ACTIVE` o `DEPRECATED`.
+One implementation may be compatible with multiple definitions. A
+changed implementation is registered as a new version; registered
+versions are not edited in place.
 
-Ejemplos: `requirements_analysis`, `architecture_design`, `architecture_evaluation`.
+Artifact bytes are managed through `ArtifactRepository`, not embedded in
+the catalog record.
 
-Las definiciones referencian capacidades y versiones concretas. Un cambio semántico incompatible requiere una nueva versión y no modifica automáticamente las referencias existentes.
+### 3.3 AgentResolution
 
-### 4.4 Capacidades técnicas
+An `AgentResolution` is an immutable record of one exact
+definition/implementation pairing that passed the required compatibility
+checks.
 
-Describen mecanismos que una implementación soporta, no funciones de negocio. Se declaran mediante identificadores y versiones, por ejemplo:
+It records complete versioned references, the selected contract version,
+verified capabilities and dependencies, fingerprint, scope, project
+context, and resolution time.
 
-```yaml
-capabilities:
-  - id: llm.request
-    version: "1.0"
-  - id: tools.request
-    version: "1.0"
-  - id: structured_output
-    version: "1.0"
-  - id: context.references
-    version: "1.0"
-```
+A resolution:
 
-El catálogo técnico es independiente del funcional. Los contratos técnicos se versionan; un cambio incompatible crea una nueva versión. Una capacidad técnica no implica una capacidad funcional.
+-   identifies an exact pairing;
+-   is not an authorization grant;
+-   is not an agent instance;
+-   does not guarantee that an artifact remains available;
+-   does not change when a default association changes.
 
-## 5. Compatibilidad entre definiciones e implementaciones
+The loader must independently verify artifact availability and integrity
+before use.
 
-La compatibilidad se declara explícitamente en `AgentDefinition`, con identificador de implementación y versiones exactas admitidas. No se utilizan rangos ambiguos como `1.x` para esta relación.
+### 3.4 AgentExecutionSnapshot
 
-Reglas:
+The AgentManager creates an immutable `AgentExecutionSnapshot` from an
+`AgentResolution`. It pins the exact artifact reference, fingerprint,
+contract version, and concretely resolved dependencies for an execution.
 
-- Una definición puede admitir varias implementaciones.
-- Una implementación puede ser compatible con varias definiciones.
-- `AgentRegistry` solo acepta combinaciones expresamente declaradas y verificadas.
-- No se deduce compatibilidad por coincidencia de nombres de capacidades.
-- `AgentManager` selecciona y fija la combinación concreta para cada invocación.
-- No se sustituye automáticamente una implementación cuando falla.
+The snapshot contains no credentials or permissions. No automatic
+implementation substitution is permitted after snapshot creation.
 
-Ejemplo:
+## 4. Identity, versioning, and scopes
 
-```yaml
-compatible_implementations:
-  - implementation_id: generic_agent
-    versions:
-      - "1.0.0"
-      - "1.1.0"
-  - implementation_id: specialized_architect
-    versions:
-      - "1.0.0"
-```
+### 4.1 Scopes
 
-## 6. Ciclo de vida
+The initial scopes are:
 
-Definiciones e implementaciones tienen ciclos de vida independientes:
+-   `PLATFORM`: platform-wide definitions;
+-   `PROJECT`: definitions owned by a specific project;
+-   `CUSTOM`: definitions managed under an explicitly configured custom
+    isolation policy.
 
-- `DRAFT`: registrada, todavía no validada.
-- `VALIDATED`: ha superado las validaciones requeridas.
-- `APPROVED`: cuenta con aprobación humana.
-- `ACTIVE`: disponible para nuevas invocaciones.
-- `DEPRECATED`: no disponible para nuevas invocaciones, pero conservada.
+Definition identity is `scope + project_id + agent_id`.
 
-Una versión no puede llegar a `VALIDATED` sin superar:
+For `PROJECT`, `project_id` is mandatory. For `PLATFORM`, it is null.
+`CUSTOM` must have an explicit identity and isolation policy; it must
+not be treated as equivalent to `PLATFORM`.
 
-1. Validación estructural de campos, formatos y esquemas.
-2. Validación de contratos e interfaces requeridos.
-3. Validación de capacidades y versiones referenciadas.
-4. Validación de compatibilidades declaradas.
-5. Validación de seguridad, herramientas permitidas y políticas de plataforma.
-6. Pruebas de contrato e integración correspondientes al componente.
+A single logical Agent Registry may store all scopes, but queries and
+resolution must enforce scope boundaries. Visibility is not
+authorization, and one project's records must never overwrite another
+project's records or platform records.
 
-La aprobación humana es necesaria antes de la activación. `AgentRegistry` no aprueba ni activa por iniciativa propia: procesa cambios autorizados por los componentes responsables, como `ApprovalService` y `Orchestrator`.
+### 4.2 Versioned references
 
-Las transiciones permitidas y las condiciones para corregir, volver a validar o reactivar versiones deben estar centralizadas en las reglas de ciclo de vida. No se permiten cambios arbitrarios de estado.
+`AgentDefinitionRef` contains `scope`, optional `project_id`,
+`agent_id`, and `version`.
 
-Las capacidades funcionales mantienen `ACTIVE`/`DEPRECATED`. Las capacidades técnicas son versionadas y su disponibilidad se verifica contra el catálogo y los contratos correspondientes.
+`AgentImplementationRef` contains `implementation_id` and `version`.
+Implementation identity is independent from definition identity.
 
-## 7. Resolución de componentes
+All persisted and returned resolutions use complete references. When a
+caller supplies an exact version, the registry must honor it or return a
+meaningful failure.
 
-El registro ofrece una operación de resolución a partir de `agent_id`, una versión opcional de definición y, opcionalmente, una implementación preferida.
+### 4.3 Immutability
 
-La resolución comprueba que:
+Once registered, a definition or implementation version is immutable.
+Any change that affects its meaning, compatibility, artifact,
+dependencies, or behavior requires a new version.
 
-- La definición existe y está `ACTIVE`.
-- La versión solicitada existe, si se especificó.
-- La implementación está `ACTIVE`.
-- La combinación está declarada explícitamente como compatible.
-- Las capacidades funcionales y técnicas requeridas existen y sus versiones son compatibles.
-- Los contratos y políticas aplicables siguen siendo válidos.
+Lifecycle state and default associations are managed separately from the
+immutable version content.
 
-El resultado contiene referencias concretas a la definición y su versión, implementación y su versión, contratos y capacidades pertinentes.
+## 5. Lifecycle model
 
-Si existe una única combinación válida, puede devolverse. Si hay varias y no se ha indicado una preferencia que permita resolverlas, se devuelve `AMBIGUOUS_RESOLUTION`; el registro no elige arbitrariamente. La selección final corresponde a `AgentManager` y a la configuración de asignaciones aplicable.
+Definition and implementation lifecycle states are independent.
 
-## 8. Fijación inmutable de versiones
+`AgentDefinitionStatus`: - `DRAFT` - `VALIDATED` - `ACTIVE` -
+`DISABLED` - `DEPRECATED`
 
-Antes de ejecutar una invocación, `AgentManager` fija una referencia inmutable que identifica, como mínimo:
+`AgentImplementationStatus`: - `REGISTERED` - `VALIDATED` - `ACTIVE` -
+`DISABLED` - `DEPRECATED`
 
-- `agent_id` y versión de `AgentDefinition`.
-- Identificador y versión de la implementación.
-- Versiones de contratos utilizados.
-- Versiones de capacidades relevantes.
-- Identificador/versión de la asignación de modelo LLM aplicada.
+Human approval is a separate workflow and is not represented as an
+entity lifecycle status.
 
-La referencia acompaña a la ejecución hasta su finalización y se conserva en su historial. La publicación, activación o modificación de otras versiones no cambia una ejecución ya iniciada.
+Registration does not activate an entity. Activation requires successful
+validation of the exact version, applicable approval, and atomic
+rechecking of preconditions.
 
-## 9. Política DEPRECATED y seguridad
+Disabled or deprecated entities are not eligible for new resolutions.
+Existing execution snapshots remain pinned and are not modified or
+cancelled by the registry. Security revocation is communicated through
+events; AgentManager and ExecutionController decide the impact under
+platform policy.
 
-- Una versión `DEPRECATED` no se ofrece para nuevas invocaciones.
-- Las ejecuciones en curso pueden continuar con las referencias que fijaron, salvo que una política de seguridad obligue a bloquearlas.
-- Las ejecuciones históricas conservan sus referencias.
-- No hay eliminación automática de componentes ni capacidades obsoletos.
-- La conservación histórica no equivale a autorización permanente de ejecución.
+Transitions are explicit, validated, audited, and concurrency-safe.
+Invalid transitions return `INVALID_STATE_TRANSITION`.
 
-Si una versión fijada deja de cumplir una política de seguridad vigente, la plataforma puede impedir su continuación. La decisión y sus efectos deben quedar registrados y ser gestionados por los componentes de control correspondientes.
+## 6. Components
 
-## 10. Persistencia y distribución
+The public `AgentRegistry` facade coordinates focused internal services.
+It should not become a large implementation class, nor should the design
+create a class for every trivial operation.
 
-Se separan configuración declarativa, código y estado operativo:
+### 6.1 Facade
 
-- **Git:** definiciones, catálogos, compatibilidades declarativas, metadatos versionados y código fuente de implementaciones.
-- **SQLite:** estado operativo de registro, resultados de validación, aprobaciones, activaciones y referencias necesarias para consultas.
-- **Sistema de archivos/repositorio:** ubicación del código y artefactos asociados.
+`AgentRegistry` is the public entry point implementing `IAgentRegistry`.
+It applies shared request validation and context handling, delegates to
+internal services, and normalizes results and errors.
 
-Los archivos declarativos utilizarán YAML o JSON. Las implementaciones Python se organizan y versionan en el repositorio de la plataforma. `AgentRegistry` no incorpora un mecanismo de carga dinámica de código externo en el MVP.
+It does not expose repositories or internal service objects to callers.
 
-La capa de persistencia se desacopla mediante repositorios para facilitar pruebas y una posible evolución tecnológica.
+### 6.2 Internal services
 
-## 11. Componentes internos
+-   `RegistrationService`: registers immutable definition and
+    implementation versions, checks duplicate identities/versions, and
+    persists initial records.
+-   `ResolutionService`: coordinates candidate discovery, validation,
+    compatibility evaluation, default lookup, and deterministic
+    resolution.
+-   `LifecycleService`: validates and performs atomic lifecycle
+    transitions.
+-   `AgentRegistryRecoveryService`: reconciles incomplete or unknown
+    operations through controlled, audited procedures.
+-   `AgentRegistryDiagnosticService`: performs read-only integrity and
+    consistency checks.
+-   `DefaultImplementationService`: maintains explicit default
+    associations and their transactional invariants.
 
-`AgentRegistry` es la fachada pública. Coordina componentes internos especializados:
+### 6.3 Validators
 
-| Componente | Responsabilidad |
-|---|---|
-| `AgentRegistry` | Fachada y coordinación de operaciones y consultas. |
-| `DefinitionRepository` | Consultar y persistir definiciones. |
-| `ImplementationRepository` | Consultar y persistir referencias a implementaciones. |
-| `CapabilityRepository` | Consultar catálogos de capacidades. |
-| `CompatibilityValidator` | Comprobar compatibilidades explícitas y versiones. |
-| `RegistryValidator` | Validar estructura, contratos, capacidades y reglas de estado. |
-| `RegistryEventPublisher` | Publicar eventos de cambios para el Event Log. |
+-   `AgentDefinitionValidator`: validates definition structure, scope,
+    contract references, required capabilities, dependencies, and
+    metadata.
+-   `AgentImplementationValidator`: validates implementation structure,
+    supported contracts, provided capabilities, dependencies, artifact
+    reference, fingerprint, provenance, and trust requirements.
+-   `AgentCompatibilityValidator`: evaluates one exact
+    definition/implementation pair using explicit contractual rules.
 
-Los repositorios gestionan acceso a datos, no decisiones de negocio. Los validadores no activan componentes. La fachada coordina el caso de uso sin convertirse en una clase monolítica.
+Validators do not mutate catalog entities, execute implementation code,
+or grant permissions.
 
-## 12. Relación con otros componentes
+### 6.4 Persistence and integration ports
 
-| Componente | Responsabilidad en la colaboración |
-|---|---|
-| `AgentManager` | Selecciona y fija una combinación concreta; gestiona la invocación. |
-| `ModelSelector` | Resuelve el modelo LLM según la asignación configurada. |
-| `ConfigurationValidator` | Valida configuración declarativa y coherencia general. |
-| `ApprovalService` | Gestiona aprobaciones humanas. |
-| `Orchestrator` | Coordina operaciones y aplica autorizaciones. |
-| Event Log / `EventPublisher` | Conserva el historial de cambios y permite correlacionarlos. |
+The registry depends on abstractions for:
 
-`AgentRegistry` no concede autoridad a los agentes ni ejecuta las operaciones que estos solicitan.
+-   definition and implementation repositories;
+-   default-association repository;
+-   operation and validation-report repositories;
+-   `ContractRegistry`;
+-   `ArtifactRepository` for artifact metadata and integrity checks;
+-   `EventPublisher` backed by a Transactional Outbox;
+-   central authorization and configuration services.
 
-## 13. Auditoría y trazabilidad
+The ContractRegistry is the source of truth for contracts. The Agent
+Registry validates references and compatibility but does not migrate
+contracts.
 
-Los cambios relevantes se registran mediante el mecanismo de eventos de la plataforma. Incluyen, cuando corresponda:
+## 7. Capabilities and dependencies
 
-- Registro de definiciones e implementaciones.
-- Validaciones superadas o fallidas.
-- Aprobaciones y rechazos.
-- Activaciones, desactivaciones y deprecaciones.
-- Cambios de compatibilidad o capacidades.
-- Resoluciones fallidas o ambiguas.
+### 7.1 Capabilities
 
-Los eventos incluyen identificador y versión del componente, operación, estado anterior/nuevo, fecha y hora, actor responsable, motivo/comentarios y `correlation_id`, cuando aplique.
+An `AgentCapability` has a `capability_id`, version, and optional
+parameter dictionary.
 
-El Event Log es persistente y append-only lógico. No se modifican retrospectivamente los eventos históricos.
+Definitions declare required capabilities. Implementations declare
+provided capabilities. Compatibility requires an explicit contract
+match, including parameter constraints where applicable.
 
-## 14. Consultas
+Embeddings and semantic similarity are not used to establish contractual
+compatibility.
 
-El catálogo permite consultar:
+### 7.2 Dependencies
 
-- Definiciones por identificador, versión y estado.
-- Implementaciones por identificador, versión y estado.
-- Capacidades funcionales y técnicas.
-- Compatibilidades declaradas.
-- Historial de versiones y cambios.
-- Combinaciones compatibles para nuevas invocaciones.
+An `AgentDependency` declares a dependency identifier, type, version
+constraint, required flag, and optional scope.
 
-Las consultas son de solo lectura y admiten filtros. No cambian estados ni activan componentes.
+Initial dependency types are:
 
-## 15. Errores
+-   `AGENT`
+-   `CONTRACT`
+-   `MODEL`
+-   `TOOL`
 
-Los errores se devuelven de forma estructurada. Categorías iniciales:
+Dependencies are validated before activation and resolution.
+Agent-to-agent dependency cycles must be detected. Contract, model, and
+tool existence/compatibility checks are delegated to their respective
+registries.
 
-| Código | Significado |
-|---|---|
-| `COMPONENT_NOT_FOUND` | No existe la definición o implementación solicitada. |
-| `VERSION_NOT_FOUND` | No existe la versión indicada. |
-| `COMPONENT_NOT_ACTIVE` | El componente no está disponible para nuevas invocaciones. |
-| `INCOMPATIBLE_COMPONENTS` | Definición e implementación no son compatibles. |
-| `CAPABILITY_NOT_FOUND` | Se referencia una capacidad inexistente. |
-| `CAPABILITY_VERSION_MISMATCH` | La versión de capacidad no es compatible. |
-| `AMBIGUOUS_RESOLUTION` | Hay varias combinaciones válidas sin preferencia resolutiva. |
-| `REGISTRY_INCONSISTENCY` | Los registros contienen información contradictoria o inconsistente. |
+The registry records verified dependency information in the resolution.
+Concrete execution-time dependency pinning is captured by the
+AgentManager's execution snapshot.
 
-Los errores incluyen contexto seguro suficiente para que `AgentManager` u `Orchestrator` decidan cómo continuar. `AgentRegistry` no reintenta invocaciones ni busca alternativas automáticamente.
+## 8. Deterministic resolution
 
-## 16. Pruebas
+A resolution request identifies an agent and scope and may constrain
+definition version, implementation identity, and implementation version.
 
-### Unitarias
-- Registro y consulta de definiciones e implementaciones.
-- Estados y reglas de ciclo de vida.
-- Validación de capacidades y compatibilidades.
-- Resolución única, preferida, inexistente y ambigua.
+The resolution algorithm is deterministic:
 
-### Integración
-- Persistencia SQLite.
-- Lectura de definiciones desde Git.
-- Integración con `AgentManager`, `ApprovalService` y `ConfigurationValidator`.
-- Publicación de eventos.
+1.  validate request shape and scope/project constraints;
+2.  locate the exact definition version, or the eligible definition
+    under the defined request policy;
+3.  verify that the definition is eligible for new resolution;
+4.  if implementation constraints are supplied, restrict candidates to
+    those exact constraints;
+5.  otherwise, consult the explicit default association;
+6.  reject candidates that are not ACTIVE or fail compatibility
+    validation;
+7.  return the sole eligible exact pairing;
+8.  return `AMBIGUOUS_RESOLUTION` if more than one candidate remains and
+    no explicit rule uniquely selects one;
+9.  return a specific not-found or incompatibility error when no
+    candidate qualifies.
 
-### Contratos
-- Interfaces comunes de agente.
-- Compatibilidad de versiones de contratos y capacidades.
-- Rechazo de implementaciones incompatibles.
+The registry never chooses the latest version merely because it is
+newest. A default is explicit, unique for the exact definition reference
+and scope context, and transactionally maintained. A default change
+affects future resolutions only.
 
-### Seguridad y consistencia
-- Impedir uso de componentes no activos.
-- Impedir cambios no autorizados.
-- Preservar referencias históricas.
-- Asegurar que cambios posteriores no alteren invocaciones fijadas.
-- Verificar bloqueo excepcional por políticas de seguridad.
+The `AgentImplementationSelectionPolicy` is a pure selection policy: it
+receives already identified candidates and constraints and returns an
+exact reference or a selection error. It does not access repositories or
+perform authorization.
 
-Las pruebas unitarias y de contrato no dependerán de Ollama ni de llamadas reales a proveedores LLM. Se utilizarán dobles de prueba donde corresponda.
+## 9. Operations, idempotency, and concurrency
 
-## 17. Decisiones fuera del alcance del MVP
+Mutating operations are tracked as `AgentRegistryOperation` records with
+operation identity, type, target, initiating actor, correlation
+identifier, status, and timestamps.
 
-- Carga dinámica de plugins o código externo.
-- Descubrimiento automático de implementaciones.
-- Selección autónoma de agentes por el registro.
-- Sustitución automática de implementaciones ante fallos.
-- Gestión distribuida o multiusuario del catálogo.
-- Eliminación automática de versiones obsoletas.
+Operation states are:
 
-## 18. Resumen
+-   `PENDING`
+-   `IN_PROGRESS`
+-   `COMPLETED`
+-   `FAILED`
+-   `UNKNOWN`
 
-`AgentRegistry` ofrece un catálogo versionado, verificable y auditable de definiciones, implementaciones y capacidades. Resuelve compatibilidades explícitas y entrega referencias concretas, mientras `AgentManager` conserva la responsabilidad de selección y ejecución. La aprobación, autorización, selección de modelos y control operativo permanecen en los componentes ya definidos de la plataforma.
+These states are separate from entity lifecycle states. `UNKNOWN` means
+the final outcome cannot yet be established; it must be reconciled
+before a retry can be considered safe.
+
+`OperationContext` carries trusted actor identity, `correlation_id`,
+optional operation identifier, and concurrency/idempotency information
+required by the operation. It must not carry raw credentials or act as
+an alternative authorization mechanism. The central authorization
+service evaluates trusted identity and policy.
+
+Concurrency controls include:
+
+-   optimistic `registry_version` checks;
+-   atomic lifecycle transitions;
+-   transactional uniqueness for default associations;
+-   coherent catalog reads during resolution;
+-   revalidation of relevant preconditions before activation;
+-   idempotency keys for operations where retry safety requires them.
+
+Long-running validation should not hold a long database transaction. Its
+result must be bound to the exact immutable target version and rechecked
+before activation.
+
+## 10. Validation reports
+
+An `AgentRegistryValidationReport` is immutable and bound to one exact
+target reference. It records whether validation passed, individual
+checks, validation time, validator version, and correlation identifier.
+
+Check categories include structure, contract, capabilities,
+dependencies, integrity, security, and compatibility.
+
+A report does not activate an entity. Activation requires a successful,
+sufficiently current report for the exact version and the applicable
+approval workflow.
+
+## 11. Events and audit
+
+Events are published through a Transactional Outbox. A committed
+operation remains committed if event delivery is temporarily
+unavailable; the event remains pending for later delivery.
+
+Events include registration, validation, activation, disablement,
+deprecation, and successful resolution. Events are immutable and carry
+identifiers, references, timestamps, and safe metadata.
+
+Consumers must be idempotent. Event ordering is guaranteed only within
+the relevant aggregate where supported by the event infrastructure.
+
+Events are informational. They do not grant authorization or cause the
+registry to execute an agent. Prompts, credentials, secrets, and
+sensitive artifact contents must never be included.
+
+Structured logs correlate activity through `correlation_id`,
+`operation_id`, and, where applicable, `resolution_id`. Audit history is
+retained according to platform policy.
+
+## 12. Diagnostics and recovery
+
+Diagnostics are read-only. They can detect:
+
+-   missing or inconsistent references;
+-   invalid fingerprints or artifact metadata;
+-   incompatible or ineligible defaults;
+-   incomplete or unknown operations;
+-   dependency inconsistencies;
+-   repository or Outbox delivery problems.
+
+Recovery is explicit, authorized, idempotent where possible, and
+audited. It reconciles `UNKNOWN` operations before retrying. It must not
+silently activate entities, modify immutable versions, change artifacts,
+or bypass validation and approval.
+
+## 13. Security boundaries
+
+The registry enforces scope constraints and delegates authorization to
+the central AuthorizationService. Catalog visibility never implies
+permission to register, activate, disable, deprecate, resolve, or
+inspect restricted metadata.
+
+Implementation integrity uses fingerprints and provenance; signing may
+be required by deployment policy. Untrusted implementation code is
+isolated by the execution infrastructure. The registry itself does not
+execute code to validate it.
+
+Safe errors must not expose secrets, credentials, internal stack traces,
+or sensitive artifact content. `retryable` is guidance only and does not
+authorize automatic retries. `OPERATION_UNKNOWN` requires
+reconciliation.
+
+## 14. Failure handling and resilience
+
+-   Critical catalog integrity failures block affected resolution
+    operations.
+-   An unavailable artifact affects resolutions that depend on it; it
+    does not justify selecting a replacement.
+-   Validator failure blocks activation and any operation requiring that
+    validation.
+-   Repository failures block dependent operations without reporting
+    false success.
+-   Outbox failures retain pending events for retry.
+-   Recovery must isolate the affected operation and preserve
+    auditability.
+
+The registry should apply configured limits for payload size, validation
+duration, concurrent validations, dependency depth, and pagination.
+Limits are supplied through ConfigurationManager.
+
+## 15. Platform lifecycle and observability
+
+At platform startup, the registry initializes its repositories and
+required catalog references. It does not load or instantiate every
+registered agent.
+
+During shutdown, it stops accepting new operations, allows in-flight
+work to drain within configured limits, and preserves pending Outbox
+records.
+
+Initial observability includes structured logs and local metrics for
+registration, validation, resolution latency, errors, recovery, and
+Outbox backlog. A distributed telemetry stack is outside the initial
+scope.
+
+## 16. Testing approach
+
+The component requires unit, integration, contract, concurrency,
+security, and recovery/resilience tests. Tests must verify both positive
+behavior and forbidden behavior, particularly:
+
+-   no implicit authorization;
+-   no latest-version selection;
+-   no automatic substitution;
+-   no execution or instantiation by AgentRegistry;
+-   no mutation after unauthorized operations;
+-   no mutation of an existing execution snapshot after lifecycle or
+    default changes.
+
+Detailed cases are defined in `agent-registry-test-strategy.md`.
+
+## 17. Dependencies and dependency direction
+
+Primary dependencies:
+
+-   AgentManager consumes AgentRegistry.
+-   AgentImplementationLoader consumes exact resolution references and
+    verifies artifacts.
+-   ContractRegistry supplies contract definitions.
+-   ArtifactRepository stores implementation artifacts.
+-   AuthorizationService evaluates permissions.
+-   ConfigurationManager supplies operational limits and policies.
+-   EventPublisher/Transactional Outbox publishes registry events.
+-   Orchestrator coordinates platform workflows and authorization
+    boundaries.
+-   PlatformLifecycleManager coordinates startup and shutdown.
+
+ModelRegistry and ModelSelector do not directly depend on AgentRegistry.
+ResourceManager is not part of catalog resolution.
+
+## 18. MVP exclusions
+
+The initial implementation excludes:
+
+-   automatic discovery of implementations;
+-   semantic/embedding-based selection;
+-   automatic implementation substitution;
+-   dynamic plugin loading as a registry feature;
+-   distributed multi-region catalog;
+-   automatic contract migration;
+-   automatic activation based solely on registration or validation.
+
+## 19. Open implementation considerations
+
+The implementation phase must settle concrete storage technology,
+transaction boundaries, serialization formats, configured limits, and
+the exact authorization policy vocabulary. These choices must preserve
+the responsibilities and invariants defined here.

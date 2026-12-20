@@ -1,46 +1,56 @@
-# Agent Registry --- Interface Specification
+# Agent Registry — Interface Specification
 
-**Project:** AI-Software-Development-Team\
-**Document:** Agent Registry Interface Specification\
-**Version:** 0.2\
-**Status:** Draft for review\
-**Date:** 2026-12-19
+**Project:** AI-Software-Development-Team  
+**Document:** Agent Registry Interface Specification  
+**Version:** 0.3  
+**Status:** Aprobado  
+**Date:** 2026-12-20
 
 ## 1. Purpose and scope
 
-This document specifies the public Agent Registry contract, its
-principal request/result models, and the internal service and validator
-ports needed to implement it.
+This document defines the public AgentRegistry interface, its domain models, operation and result contracts, and the internal service, validator, repository and integration ports required for implementation.
 
-The public facade exposes catalog registration, validation, lifecycle
-management, deterministic resolution, default association management,
-and read-only queries. It does not expose repositories or internal
-services.
+The public facade exposes:
 
-Agent Registry does not instantiate or execute agents and does not grant
-execution permissions.
+- Definition and implementation registration.
+- Validation.
+- Lifecycle management.
+- Deterministic agent resolution.
+- Default implementation management.
+- Authorized catalog queries.
+
+Internal repositories and services are not exposed to application callers.
+
+AgentRegistry does not instantiate or execute agents, create execution snapshots, grant execution permissions or coordinate runtime execution.
 
 ## 2. Interface conventions
 
--   All I/O-facing operations are asynchronous.
--   Public operations receive an `OperationContext`.
--   Results use `AgentRegistryResult[T]`.
--   References are versioned and exact.
--   Returned collections are immutable tuples wrapped in pagination
-    metadata.
--   Mutating operations are auditable and concurrency-aware.
--   Interfaces use language-neutral contracts; Python-like signatures
-    below are illustrative.
--   `None` is used only where a successful operation has no domain
-    payload.
+- All I/O-facing operations are asynchronous unless explicitly identified as pure, synchronous policies.
+- Public operations receive an `OperationContext`.
+- Public operations return `AgentRegistryResult[T]`.
+- References identify exact versions.
+- Domain records and collections are immutable.
+- Collections are returned as tuples.
+- Mutating operations are auditable and concurrency-aware.
+- Python-like signatures are illustrative.
+- `None` is permitted only for explicitly optional fields.
+- Internal service ports are not part of the public application API.
+- Repository implementations and database details are not exposed through the interface.
+
+### 2.1 Immutability convention
+
+Versioned definition and implementation content is immutable after registration.
+
+Lifecycle status, validation reports, operation records and audit information are separate records. They must not modify the immutable version content.
 
 ## 3. Enumerations
 
-``` python
+```python
 class AgentScope(Enum):
     PLATFORM = "PLATFORM"
     PROJECT = "PROJECT"
     CUSTOM = "CUSTOM"
+
 
 class AgentDefinitionStatus(Enum):
     DRAFT = "DRAFT"
@@ -49,6 +59,7 @@ class AgentDefinitionStatus(Enum):
     DISABLED = "DISABLED"
     DEPRECATED = "DEPRECATED"
 
+
 class AgentImplementationStatus(Enum):
     REGISTERED = "REGISTERED"
     VALIDATED = "VALIDATED"
@@ -56,12 +67,14 @@ class AgentImplementationStatus(Enum):
     DISABLED = "DISABLED"
     DEPRECATED = "DEPRECATED"
 
+
 class AgentRegistryOperationStatus(Enum):
     PENDING = "PENDING"
     IN_PROGRESS = "IN_PROGRESS"
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
     UNKNOWN = "UNKNOWN"
+
 
 class AgentRegistryOperationType(Enum):
     REGISTER = "REGISTER"
@@ -73,29 +86,41 @@ class AgentRegistryOperationType(Enum):
     REMOVE_DEFAULT = "REMOVE_DEFAULT"
     RECOVER = "RECOVER"
 
+
 class AgentDependencyType(Enum):
     AGENT = "AGENT"
     CONTRACT = "CONTRACT"
     MODEL = "MODEL"
     TOOL = "TOOL"
 
+
+class ValidationCategory(Enum):
+    STRUCTURE = "STRUCTURE"
+    CONTRACT = "CONTRACT"
+    CAPABILITIES = "CAPABILITIES"
+    DEPENDENCIES = "DEPENDENCIES"
+    INTEGRITY = "INTEGRITY"
+    SECURITY = "SECURITY"
+    COMPATIBILITY = "COMPATIBILITY"
+
+
 class SortDirection(Enum):
     ASC = "ASC"
     DESC = "DESC"
 ```
 
-Human approval is a separate workflow and must not be added as an entity
-lifecycle status.
+Human approval is not an entity lifecycle status. It remains a separate workflow managed through ApprovalService.
 
 ## 4. Identity and reference models
 
-``` python
+```python
 @dataclass(frozen=True)
 class AgentDefinitionRef:
     scope: AgentScope
     project_id: str | None
     agent_id: str
     version: str
+
 
 @dataclass(frozen=True)
 class AgentImplementationRef:
@@ -105,22 +130,32 @@ class AgentImplementationRef:
 
 Validation rules:
 
--   `agent_id`, `version`, and `implementation_id` are non-empty.
--   `PROJECT` requires a non-empty `project_id`.
--   `PLATFORM` requires `project_id is None`.
--   `CUSTOM` must comply with the configured custom-scope identity and
-    isolation policy.
--   References always identify exact versions.
+- `agent_id`, `version` and `implementation_id` must be non-empty.
+- `PROJECT` requires a non-empty `project_id`.
+- `PLATFORM` requires `project_id is None`.
+- `CUSTOM` must comply with the configured identity and isolation policy.
+- References always identify exact versions.
+- A reference cannot be modified to point to another version.
+
+Definition identity is determined by scope, project identity and agent identity. Implementation identity is independent of definition identity.
 
 ## 5. Domain models
 
-``` python
+### 5.1 AgentCapability
+
+```python
 @dataclass(frozen=True)
 class AgentCapability:
     capability_id: str
     version: str
     parameters: Mapping[str, object] | None = None
+```
 
+Capability parameters must be validated against the applicable capability contract. Implementations must not rely on arbitrary metadata to declare capabilities.
+
+### 5.2 AgentDependency
+
+```python
 @dataclass(frozen=True)
 class AgentDependency:
     dependency_id: str
@@ -128,25 +163,37 @@ class AgentDependency:
     version_constraint: str
     required: bool
     scope: AgentScope | None = None
+```
 
+The version constraint must use the version-constraint syntax established by the corresponding platform contract.
+
+### 5.3 AgentDefinition
+
+```python
 @dataclass(frozen=True)
 class AgentDefinition:
     ref: AgentDefinitionRef
     name: str
     description: str
-    status: AgentDefinitionStatus
     required_capabilities: tuple[AgentCapability, ...]
     dependencies: tuple[AgentDependency, ...]
     contract_version: str
     metadata: Mapping[str, object]
     created_at: datetime
     created_by: str
+```
 
+`AgentDefinition` represents immutable definition content.
+
+It does not contain a mutable lifecycle status.
+
+### 5.4 AgentImplementation
+
+```python
 @dataclass(frozen=True)
 class AgentImplementation:
     ref: AgentImplementationRef
     name: str
-    status: AgentImplementationStatus
     supported_contract_versions: tuple[str, ...]
     provided_capabilities: tuple[AgentCapability, ...]
     dependencies: tuple[AgentDependency, ...]
@@ -158,19 +205,40 @@ class AgentImplementation:
     created_by: str
 ```
 
-Definitions describe requirements, not implementation. Implementations
-describe a concrete artifact and its declared compatibility. Both are
-immutable after registration. Lifecycle status changes are controlled
-operations, not in-place edits to their versioned content.
+`AgentImplementation` represents immutable implementation metadata.
 
-`metadata` is supplementary and must not be used to bypass typed fields
-or contractual validation. `provenance` identifies the origin category,
-such as internally developed, platform-generated, or externally
-incorporated.
+The implementation artifact itself is owned by ArtifactRepository. This model contains its reference and integrity information, not its executable content.
+
+### 5.5 Catalog records
+
+Lifecycle information is represented separately from immutable content.
+
+```python
+@dataclass(frozen=True)
+class AgentDefinitionRecord:
+    definition: AgentDefinition
+    status: AgentDefinitionStatus
+    registry_version: int
+    status_updated_at: datetime
+
+
+@dataclass(frozen=True)
+class AgentImplementationRecord:
+    implementation: AgentImplementation
+    status: AgentImplementationStatus
+    registry_version: int
+    status_updated_at: datetime
+```
+
+A lifecycle transition changes the corresponding catalog record, not the underlying versioned definition or implementation.
+
+The `registry_version` supports optimistic concurrency.
 
 ## 6. Resolution models
 
-``` python
+### 6.1 AgentResolutionRequest
+
+```python
 @dataclass(frozen=True)
 class AgentResolutionRequest:
     agent_id: str
@@ -179,7 +247,25 @@ class AgentResolutionRequest:
     definition_version: str | None = None
     implementation_id: str | None = None
     implementation_version: str | None = None
+```
 
+Rules:
+
+- `agent_id` and `scope` are mandatory.
+- `PROJECT` requires `project_id`.
+- `PLATFORM` requires `project_id is None`.
+- `CUSTOM` uses the configured isolation policy.
+- A supplied definition version is an exact constraint.
+- A supplied implementation ID and/or version restricts implementation candidates.
+- No latest-version selection is implicit.
+- If the definition version is omitted, the registry may resolve only when exactly one eligible definition version exists.
+- If more than one eligible definition version exists, the result is `AMBIGUOUS_RESOLUTION`.
+- If implementation constraints are omitted, the explicit default association for the exact definition reference is required.
+- A missing or invalid default is not silently replaced.
+
+### 6.2 AgentResolution
+
+```python
 @dataclass(frozen=True)
 class AgentResolution:
     resolution_id: str
@@ -194,34 +280,34 @@ class AgentResolution:
     resolved_at: datetime
 ```
 
-Resolution request rules:
+An AgentResolution identifies one exact compatible pairing.
 
--   `agent_id` and `scope` are mandatory.
--   `PROJECT` requires `project_id`; `PLATFORM` requires it to be null.
--   `CUSTOM` uses the configured custom-scope policy.
--   Supplied definition or implementation versions are exact
-    constraints.
--   If implementation identity is omitted, the registry consults the
-    explicit default association.
--   No implicit latest-version selection is permitted.
--   More than one eligible candidate without a unique explicit selection
-    returns `AMBIGUOUS_RESOLUTION`.
+It does not:
 
-`AgentResolution` is immutable. It is neither an authorization grant nor
-an instantiated agent. The referenced artifact may still be unavailable;
-the loader verifies availability and integrity.
+- Grant execution permissions.
+- Instantiate an agent.
+- Guarantee that the artifact remains available.
+- Contain credentials.
+- Create or modify an execution snapshot.
+
+The referenced artifact must subsequently be verified by AgentImplementationLoader.
+
+A resolution is immutable. A change to the default implementation does not modify existing resolution records.
 
 ## 7. Execution snapshot boundary
 
-The AgentManager, not AgentRegistry, creates the execution snapshot:
+AgentManager owns and creates the execution snapshot.
 
-``` python
+The following types describe the information AgentManager may derive from a resolution and its other platform dependencies:
+
+```python
 @dataclass(frozen=True)
 class ResolvedDependency:
     dependency_type: AgentDependencyType
     dependency_id: str
     resolved_version: str
     reference: str
+
 
 @dataclass(frozen=True)
 class AgentExecutionSnapshot:
@@ -236,17 +322,20 @@ class AgentExecutionSnapshot:
     created_at: datetime
 ```
 
-This model is included to define the boundary between components. It is
-owned and created by AgentManager from an exact resolution. It contains
-no credentials or permissions and is immutable for the execution.
+This is an architectural boundary model, not an AgentRegistry-owned record or public AgentRegistry return type.
 
-## 8. Defaults
+AgentManager extends its execution snapshot with the other execution inputs defined in the AgentManager interface.
 
-``` python
+AgentRegistry must not create, persist or modify an AgentExecutionSnapshot.
+
+## 8. Default implementation models
+
+```python
 @dataclass(frozen=True)
 class SetDefaultImplementationRequest:
     definition_ref: AgentDefinitionRef
     implementation_ref: AgentImplementationRef
+
 
 @dataclass(frozen=True)
 class AgentDefaultImplementation:
@@ -257,18 +346,21 @@ class AgentDefaultImplementation:
     registry_version: int
 ```
 
-There is at most one default implementation for an exact definition
-reference. The selected implementation must be ACTIVE and compatible.
-Setting or removing a default is transactional and auditable. A default
-change affects future resolutions only.
+Rules:
 
-Scope and project identity are already represented by `definition_ref`;
-they must not be redundantly supplied as independent fields in this
-request.
+- At most one default exists for an exact definition reference.
+- The implementation must be ACTIVE.
+- The implementation must be compatible with the exact definition.
+- The association is transactional and auditable.
+- A default change affects future resolutions only.
+- Removing or invalidating a default never causes silent substitution.
+- Scope and project identity are obtained from `definition_ref`; they must not be duplicated in the request.
 
-## 9. Operation context and operation tracking
+## 9. Operation context and tracking
 
-``` python
+### 9.1 OperationContext
+
+```python
 @dataclass(frozen=True)
 class OperationContext:
     actor_id: str
@@ -276,41 +368,40 @@ class OperationContext:
     operation_id: str | None = None
     idempotency_key: str | None = None
     expected_registry_version: int | None = None
+```
 
+`actor_id` must originate from trusted authentication context. A caller must not be able to elevate privileges by supplying an arbitrary identity.
+
+The context contains no passwords, tokens, API keys or raw credentials.
+
+Authorization is evaluated by the central AuthorizationService.
+
+`expected_registry_version` is used when an operation requires optimistic concurrency.
+
+### 9.2 AgentRegistryOperation
+
+```python
 @dataclass(frozen=True)
 class AgentRegistryOperation:
     operation_id: str
     operation_type: AgentRegistryOperationType
     status: AgentRegistryOperationStatus
-    target_ref: AgentDefinitionRef | AgentImplementationRef
+    target_ref: AgentDefinitionRef | AgentImplementationRef | None
     initiated_by: str
     correlation_id: str
     created_at: datetime
     completed_at: datetime | None
 ```
 
-`actor_id` must be established from a trusted authentication context;
-callers must not be able to elevate privileges by supplying an arbitrary
-actor identifier. `OperationContext` contains no passwords, tokens, API
-keys, or raw credentials. Authorization is evaluated by the central
-AuthorizationService.
+`target_ref` may be absent for an operation that concerns a default association or registry-level recovery.
 
-An operation's `UNKNOWN` status requires reconciliation before retry.
-Idempotency keys are used where the operation contract defines retry
-semantics.
+Operation states are independent of entity lifecycle states.
+
+An `UNKNOWN` outcome must be reconciled before retry.
 
 ## 10. Validation reports
 
-``` python
-class ValidationCategory(Enum):
-    STRUCTURE = "STRUCTURE"
-    CONTRACT = "CONTRACT"
-    CAPABILITIES = "CAPABILITIES"
-    DEPENDENCIES = "DEPENDENCIES"
-    INTEGRITY = "INTEGRITY"
-    SECURITY = "SECURITY"
-    COMPATIBILITY = "COMPATIBILITY"
-
+```python
 @dataclass(frozen=True)
 class ValidationCheck:
     check_id: str
@@ -318,6 +409,7 @@ class ValidationCheck:
     passed: bool
     message: str
     details: Mapping[str, object] | None = None
+
 
 @dataclass(frozen=True)
 class AgentRegistryValidationReport:
@@ -330,21 +422,31 @@ class AgentRegistryValidationReport:
     correlation_id: str
 ```
 
-Reports are immutable and bound to an exact version. A valid report does
-not itself activate the target. Activation requires a valid report that
-remains applicable to the exact version and any required human approval.
+Reports are immutable and bound to one exact version.
+
+A successful validation report may support a transition to `VALIDATED`.
+
+It does not itself activate the entity or replace any required human approval.
+
+A report for another version cannot be reused.
+
+The lifecycle service must verify report applicability and recheck relevant external dependencies before activation when required by the validation policy.
 
 ## 11. Errors and result envelope
 
-``` python
+### 11.1 Error codes
+
+```python
 class AgentRegistryErrorCode(Enum):
     AGENT_NOT_FOUND = "AGENT_NOT_FOUND"
     DEFINITION_NOT_FOUND = "DEFINITION_NOT_FOUND"
     IMPLEMENTATION_NOT_FOUND = "IMPLEMENTATION_NOT_FOUND"
+    DEFAULT_NOT_FOUND = "DEFAULT_NOT_FOUND"
     AMBIGUOUS_RESOLUTION = "AMBIGUOUS_RESOLUTION"
     INCOMPATIBLE_IMPLEMENTATION = "INCOMPATIBLE_IMPLEMENTATION"
     INVALID_STATE_TRANSITION = "INVALID_STATE_TRANSITION"
     VALIDATION_FAILED = "VALIDATION_FAILED"
+    VALIDATION_STALE = "VALIDATION_STALE"
     DUPLICATE_VERSION = "DUPLICATE_VERSION"
     DEPENDENCY_ERROR = "DEPENDENCY_ERROR"
     INTEGRITY_ERROR = "INTEGRITY_ERROR"
@@ -353,8 +455,13 @@ class AgentRegistryErrorCode(Enum):
     RESOURCE_LIMIT_EXCEEDED = "RESOURCE_LIMIT_EXCEEDED"
     OPERATION_IN_PROGRESS = "OPERATION_IN_PROGRESS"
     OPERATION_UNKNOWN = "OPERATION_UNKNOWN"
+    INVALID_REQUEST = "INVALID_REQUEST"
     INTERNAL_ERROR = "INTERNAL_ERROR"
+```
 
+### 11.2 AgentRegistryError
+
+```python
 @dataclass(frozen=True)
 class AgentRegistryError:
     code: AgentRegistryErrorCode
@@ -363,7 +470,11 @@ class AgentRegistryError:
     operation_id: str | None = None
     details: Mapping[str, object] | None = None
     retryable: bool = False
+```
 
+### 11.3 AgentRegistryResult
+
+```python
 @dataclass(frozen=True)
 class AgentRegistryResult(Generic[T]):
     success: bool
@@ -371,23 +482,24 @@ class AgentRegistryResult(Generic[T]):
     error: AgentRegistryError | None
 ```
 
-Result invariants:
+Invariants:
 
--   success implies `data` is present and `error is None`;
--   failure implies `data is None` and `error` is present;
--   data and error are never both present;
--   errors are safe for the intended caller and never expose secrets or
-    stack traces;
--   `retryable` is advisory and never authorizes an automatic retry;
--   `OPERATION_UNKNOWN` must be reconciled before retry.
+- Success requires non-null `data` and `error is None`.
+- Failure requires `data is None` and a non-null error.
+- Data and error are never both present.
+- Errors must be safe for the intended caller.
+- Errors must not expose secrets, credentials, internal stack traces or sensitive artifact contents.
+- `retryable` is advisory and does not authorize automatic retry.
+- `OPERATION_UNKNOWN` requires reconciliation.
 
 ## 12. Queries and pagination
 
-``` python
+```python
 @dataclass(frozen=True)
 class PaginationRequest:
     limit: int = 100
     offset: int = 0
+
 
 @dataclass(frozen=True)
 class PaginationMetadata:
@@ -396,10 +508,12 @@ class PaginationMetadata:
     total_count: int
     has_next: bool
 
+
 @dataclass(frozen=True)
 class PaginatedResult(Generic[T]):
     items: tuple[T, ...]
     pagination: PaginationMetadata
+
 
 @dataclass(frozen=True)
 class AgentRegistryQuery:
@@ -409,6 +523,8 @@ class AgentRegistryQuery:
     status: AgentDefinitionStatus | None = None
     limit: int = 100
     offset: int = 0
+    sort: tuple[SortCriteria, ...] = ()
+
 
 @dataclass(frozen=True)
 class AgentImplementationQuery:
@@ -417,6 +533,8 @@ class AgentImplementationQuery:
     compatible_agent: AgentDefinitionRef | None = None
     limit: int = 100
     offset: int = 0
+    sort: tuple[SortCriteria, ...] = ()
+
 
 @dataclass(frozen=True)
 class SortCriteria:
@@ -424,19 +542,22 @@ class SortCriteria:
     direction: SortDirection = SortDirection.ASC
 ```
 
-Queries are read-only, authorized, and scope-aware. `project_id` is
-valid in `AgentRegistryQuery` only with `PROJECT` scope. Pagination
-limits are bounded by configuration; offset cannot be negative. Ordering
-is deterministic, with a stable secondary key. Sort fields are
-allow-listed; callers cannot submit SQL or arbitrary expressions.
+Query rules:
 
-Implementation queries return references and permitted metadata, not
-executable code or raw artifact contents. Compatibility filtering uses
-the compatibility validator.
+- Queries are read-only, authorized and scope-aware.
+- `project_id` in AgentRegistryQuery is valid only with `PROJECT` scope.
+- Pagination limits are bounded by configuration.
+- Offset cannot be negative.
+- Ordering must be deterministic and include a stable secondary key.
+- Sort fields are allow-listed.
+- Arbitrary SQL or expressions are never accepted.
+- Unauthorized records must not be exposed through result items or counts.
+- Implementation queries return references and permitted metadata, never executable code or raw artifact contents.
+- Compatibility filtering uses the compatibility validator.
 
 ## 13. Event contract
 
-``` python
+```python
 @dataclass(frozen=True)
 class AgentRegistryEvent:
     event_id: str
@@ -450,138 +571,216 @@ class AgentRegistryEvent:
 
 Initial event types include:
 
--   `AGENT_DEFINITION_REGISTERED`
--   `AGENT_DEFINITION_VALIDATED`
--   `AGENT_DEFINITION_ACTIVATED`
--   `AGENT_DEFINITION_DISABLED`
--   `AGENT_DEFINITION_DEPRECATED`
--   corresponding implementation events;
--   `AGENT_RESOLVED`.
+- `AGENT_DEFINITION_REGISTERED`
+- `AGENT_DEFINITION_VALIDATED`
+- `AGENT_DEFINITION_ACTIVATED`
+- `AGENT_DEFINITION_DISABLED`
+- `AGENT_DEFINITION_DEPRECATED`
+- `AGENT_IMPLEMENTATION_REGISTERED`
+- `AGENT_IMPLEMENTATION_VALIDATED`
+- `AGENT_IMPLEMENTATION_ACTIVATED`
+- `AGENT_IMPLEMENTATION_DISABLED`
+- `AGENT_IMPLEMENTATION_DEPRECATED`
+- `AGENT_DEFAULT_IMPLEMENTATION_CHANGED`
+- `AGENT_DEFAULT_IMPLEMENTATION_REMOVED`
+- `AGENT_RESOLVED`
 
-Events are immutable, published through the Transactional Outbox, and
-consumed idempotently. They are informational and confer no permissions.
-Payloads must exclude prompts, secrets, credentials, and sensitive
-artifact contents.
+Events are immutable and published through Transactional Outbox.
+
+They are informational and confer no permissions.
+
+Consumers must be idempotent. Event payloads must exclude prompts, secrets, credentials and sensitive artifact contents.
 
 ## 14. Public facade
 
-The public interface is:
-
-``` python
+```python
 class IAgentRegistry(Protocol):
 
     async def register_definition(
-        self, definition: AgentDefinition, context: OperationContext
+        self,
+        definition: AgentDefinition,
+        context: OperationContext,
     ) -> AgentRegistryResult[AgentRegistryOperation]: ...
 
     async def register_implementation(
-        self, implementation: AgentImplementation, context: OperationContext
+        self,
+        implementation: AgentImplementation,
+        context: OperationContext,
     ) -> AgentRegistryResult[AgentRegistryOperation]: ...
 
     async def validate_definition(
-        self, ref: AgentDefinitionRef, context: OperationContext
+        self,
+        ref: AgentDefinitionRef,
+        context: OperationContext,
     ) -> AgentRegistryResult[AgentRegistryValidationReport]: ...
 
     async def validate_implementation(
-        self, ref: AgentImplementationRef, context: OperationContext
+        self,
+        ref: AgentImplementationRef,
+        context: OperationContext,
     ) -> AgentRegistryResult[AgentRegistryValidationReport]: ...
 
     async def activate_definition(
-        self, ref: AgentDefinitionRef, context: OperationContext
+        self,
+        ref: AgentDefinitionRef,
+        context: OperationContext,
     ) -> AgentRegistryResult[AgentRegistryOperation]: ...
 
     async def disable_definition(
-        self, ref: AgentDefinitionRef, context: OperationContext
+        self,
+        ref: AgentDefinitionRef,
+        context: OperationContext,
     ) -> AgentRegistryResult[AgentRegistryOperation]: ...
 
     async def deprecate_definition(
-        self, ref: AgentDefinitionRef, context: OperationContext
+        self,
+        ref: AgentDefinitionRef,
+        context: OperationContext,
     ) -> AgentRegistryResult[AgentRegistryOperation]: ...
 
     async def activate_implementation(
-        self, ref: AgentImplementationRef, context: OperationContext
+        self,
+        ref: AgentImplementationRef,
+        context: OperationContext,
     ) -> AgentRegistryResult[AgentRegistryOperation]: ...
 
     async def disable_implementation(
-        self, ref: AgentImplementationRef, context: OperationContext
+        self,
+        ref: AgentImplementationRef,
+        context: OperationContext,
     ) -> AgentRegistryResult[AgentRegistryOperation]: ...
 
     async def deprecate_implementation(
-        self, ref: AgentImplementationRef, context: OperationContext
+        self,
+        ref: AgentImplementationRef,
+        context: OperationContext,
     ) -> AgentRegistryResult[AgentRegistryOperation]: ...
 
     async def resolve_agent(
-        self, request: AgentResolutionRequest, context: OperationContext
+        self,
+        request: AgentResolutionRequest,
+        context: OperationContext,
     ) -> AgentRegistryResult[AgentResolution]: ...
 
     async def set_default_implementation(
-        self, request: SetDefaultImplementationRequest, context: OperationContext
+        self,
+        request: SetDefaultImplementationRequest,
+        context: OperationContext,
+    ) -> AgentRegistryResult[AgentDefaultImplementation]: ...
+
+    async def get_default_implementation(
+        self,
+        ref: AgentDefinitionRef,
+        context: OperationContext,
     ) -> AgentRegistryResult[AgentDefaultImplementation]: ...
 
     async def remove_default_implementation(
-        self, ref: AgentDefinitionRef, context: OperationContext
+        self,
+        ref: AgentDefinitionRef,
+        context: OperationContext,
     ) -> AgentRegistryResult[AgentRegistryOperation]: ...
 
     async def get_definition(
-        self, ref: AgentDefinitionRef, context: OperationContext
-    ) -> AgentRegistryResult[AgentDefinition]: ...
+        self,
+        ref: AgentDefinitionRef,
+        context: OperationContext,
+    ) -> AgentRegistryResult[AgentDefinitionRecord]: ...
 
     async def get_implementation(
-        self, ref: AgentImplementationRef, context: OperationContext
-    ) -> AgentRegistryResult[AgentImplementation]: ...
+        self,
+        ref: AgentImplementationRef,
+        context: OperationContext,
+    ) -> AgentRegistryResult[AgentImplementationRecord]: ...
 
     async def list_definitions(
-        self, query: AgentRegistryQuery, context: OperationContext
-    ) -> AgentRegistryResult[PaginatedResult[AgentDefinition]]: ...
+        self,
+        query: AgentRegistryQuery,
+        context: OperationContext,
+    ) -> AgentRegistryResult[PaginatedResult[AgentDefinitionRecord]]: ...
 
     async def list_implementations(
-        self, query: AgentImplementationQuery, context: OperationContext
-    ) -> AgentRegistryResult[PaginatedResult[AgentImplementation]]: ...
+        self,
+        query: AgentImplementationQuery,
+        context: OperationContext,
+    ) -> AgentRegistryResult[PaginatedResult[AgentImplementationRecord]]: ...
 ```
 
-Mutating public methods return operation records where the operation
-itself is asynchronous or auditable. Validation returns its report.
-Resolution and default-setting return their resulting domain records.
+Public method behavior:
+
+- Registration creates immutable content and initial lifecycle metadata. It never activates.
+- Validation returns an immutable report. A successful validation may update the lifecycle record to `VALIDATED`.
+- Lifecycle methods return operation records.
+- Resolution returns an exact immutable pairing.
+- Default-setting returns the resulting association record.
+- Default retrieval returns the exact association or `DEFAULT_NOT_FOUND`.
+- Read methods return catalog records that combine immutable content with current lifecycle metadata.
+
+The facade must not expose repository access or internal service instances.
 
 ## 15. Internal service ports
 
-These interfaces are internal implementation contracts and are not
-exposed to application callers.
+These ports are implementation contracts, not public application interfaces.
 
-### 15.1 Registration
+### 15.1 Registration service
 
-``` python
+```python
 class IAgentRegistrationService(Protocol):
+
     async def register_definition(
-        self, definition: AgentDefinition, context: OperationContext
+        self,
+        definition: AgentDefinition,
+        context: OperationContext,
     ) -> AgentRegistryResult[AgentRegistryOperation]: ...
 
     async def register_implementation(
-        self, implementation: AgentImplementation, context: OperationContext
+        self,
+        implementation: AgentImplementation,
+        context: OperationContext,
     ) -> AgentRegistryResult[AgentRegistryOperation]: ...
 ```
 
-Responsibilities: initial structure validation, duplicate/version
-checks, reference integrity, immutable persistence, operation tracking,
-and event scheduling. Registration does not activate.
+Responsibilities:
 
-### 15.2 Resolution
+- Initial structural validation.
+- Duplicate and version checks.
+- Reference integrity.
+- Immutable persistence.
+- Initial lifecycle record creation.
+- Operation tracking.
+- Event scheduling.
 
-``` python
+Registration does not activate.
+
+### 15.2 Resolution service
+
+```python
 class IAgentResolutionService(Protocol):
+
     async def resolve(
-        self, request: AgentResolutionRequest, context: OperationContext
+        self,
+        request: AgentResolutionRequest,
+        context: OperationContext,
     ) -> AgentRegistryResult[AgentResolution]: ...
 ```
 
-Responsibilities: request validation, scope-aware lookup, candidate
-filtering, compatibility checks, default lookup, deterministic
-selection, and immutable resolution creation.
+Responsibilities:
 
-### 15.3 Selection policy
+- Request and scope validation.
+- Coherent catalog lookup.
+- Definition-version eligibility.
+- Candidate filtering.
+- Compatibility verification.
+- Explicit default lookup.
+- Deterministic selection.
+- Immutable resolution creation.
 
-``` python
+It must not create an agent instance or execution snapshot.
+
+### 15.3 Implementation selection policy
+
+```python
 class IAgentImplementationSelectionPolicy(Protocol):
+
     def select(
         self,
         request: AgentResolutionRequest,
@@ -590,80 +789,146 @@ class IAgentImplementationSelectionPolicy(Protocol):
     ) -> AgentRegistryResult[AgentImplementationRef]: ...
 ```
 
-This policy is deterministic and side-effect-free. It does not access
-repositories, perform authorization, or validate implementation code. It
-honors exact constraints, uses an explicit default when appropriate, and
-rejects ambiguity. It never chooses latest implicitly.
+The policy is deterministic, pure and side-effect-free.
 
-### 15.4 Lifecycle
+It:
 
-``` python
+- Does not access repositories.
+- Does not perform authorization.
+- Does not perform compatibility validation.
+- Does not mutate catalog state.
+- Honors exact request constraints.
+- Uses an explicit default when required.
+- Rejects ambiguity.
+- Never chooses latest implicitly.
+
+Candidates supplied to the policy must already have passed the applicable compatibility and lifecycle checks.
+
+### 15.4 Lifecycle service
+
+```python
 class IAgentLifecycleService(Protocol):
+
     async def activate_definition(
-        self, ref: AgentDefinitionRef, context: OperationContext
+        self,
+        ref: AgentDefinitionRef,
+        context: OperationContext,
     ) -> AgentRegistryResult[AgentRegistryOperation]: ...
 
     async def disable_definition(
-        self, ref: AgentDefinitionRef, context: OperationContext
+        self,
+        ref: AgentDefinitionRef,
+        context: OperationContext,
     ) -> AgentRegistryResult[AgentRegistryOperation]: ...
 
     async def deprecate_definition(
-        self, ref: AgentDefinitionRef, context: OperationContext
+        self,
+        ref: AgentDefinitionRef,
+        context: OperationContext,
     ) -> AgentRegistryResult[AgentRegistryOperation]: ...
 
     async def activate_implementation(
-        self, ref: AgentImplementationRef, context: OperationContext
+        self,
+        ref: AgentImplementationRef,
+        context: OperationContext,
     ) -> AgentRegistryResult[AgentRegistryOperation]: ...
 
     async def disable_implementation(
-        self, ref: AgentImplementationRef, context: OperationContext
+        self,
+        ref: AgentImplementationRef,
+        context: OperationContext,
     ) -> AgentRegistryResult[AgentRegistryOperation]: ...
 
     async def deprecate_implementation(
-        self, ref: AgentImplementationRef, context: OperationContext
+        self,
+        ref: AgentImplementationRef,
+        context: OperationContext,
     ) -> AgentRegistryResult[AgentRegistryOperation]: ...
 ```
 
-Responsibilities: transition validation, current validation-report
-verification, approval checks through the approval workflow,
-authorization, optimistic concurrency, atomic persistence, audit, and
-event scheduling.
+Responsibilities:
 
-### 15.5 Defaults
+- Transition validation.
+- Exact-version validation-report verification.
+- Applicable approval verification through ApprovalService.
+- Authorization through the central authorization mechanism.
+- Optimistic concurrency.
+- Atomic lifecycle persistence.
+- Audit and event scheduling.
 
-``` python
+It does not modify immutable definition or implementation content.
+
+### 15.5 Default implementation service
+
+```python
 class IAgentDefaultImplementationService(Protocol):
+
     async def set_default(
-        self, request: SetDefaultImplementationRequest, context: OperationContext
+        self,
+        request: SetDefaultImplementationRequest,
+        context: OperationContext,
     ) -> AgentRegistryResult[AgentDefaultImplementation]: ...
 
     async def get_default(
-        self, ref: AgentDefinitionRef, context: OperationContext
+        self,
+        ref: AgentDefinitionRef,
+        context: OperationContext,
     ) -> AgentRegistryResult[AgentDefaultImplementation]: ...
 
     async def remove_default(
-        self, ref: AgentDefinitionRef, context: OperationContext
+        self,
+        ref: AgentDefinitionRef,
+        context: OperationContext,
     ) -> AgentRegistryResult[AgentRegistryOperation]: ...
 ```
 
-The service guarantees uniqueness per exact definition reference,
-verifies active status and compatibility, and performs changes
-transactionally.
+Responsibilities:
+
+- Uniqueness per exact definition reference.
+- Active-status verification.
+- Exact compatibility verification.
+- Transactional association changes.
+- Audit and event scheduling.
+
+A default is never selected implicitly by version ordering.
 
 ## 16. Validator ports
 
-``` python
+### 16.1 Definition validator
+
+```python
 class IAgentDefinitionValidator(Protocol):
-    async def validate(
-        self, definition: AgentDefinition, context: OperationContext
-    ) -> AgentRegistryResult[AgentRegistryValidationReport]: ...
 
+    async def validate(
+        self,
+        definition: AgentDefinition,
+        context: OperationContext,
+    ) -> AgentRegistryResult[AgentRegistryValidationReport]: ...
+```
+
+Checks structure, scope, contract references, required capabilities, dependencies and metadata.
+
+### 16.2 Implementation validator
+
+```python
 class IAgentImplementationValidator(Protocol):
-    async def validate(
-        self, implementation: AgentImplementation, context: OperationContext
-    ) -> AgentRegistryResult[AgentRegistryValidationReport]: ...
 
+    async def validate(
+        self,
+        implementation: AgentImplementation,
+        context: OperationContext,
+    ) -> AgentRegistryResult[AgentRegistryValidationReport]: ...
+```
+
+Checks structure, supported contract versions, provided capabilities, dependencies, artifact reference, fingerprint, provenance and security/trust requirements.
+
+It does not execute code or instantiate an agent.
+
+### 16.3 Compatibility validator
+
+```python
 class IAgentCompatibilityValidator(Protocol):
+
     async def validate_compatibility(
         self,
         definition: AgentDefinition,
@@ -672,95 +937,160 @@ class IAgentCompatibilityValidator(Protocol):
     ) -> AgentRegistryResult[AgentRegistryValidationReport]: ...
 ```
 
-Definition validation checks structure, scope, contract references,
-required capabilities, dependencies, and metadata.
+Evaluates one exact definition/implementation pair.
 
-Implementation validation checks structure, supported contract versions,
-provided capabilities, dependencies, artifact reference, fingerprint,
-provenance, and security/trust requirements. It does not execute code or
-create an instance.
+Checks include:
 
-Compatibility validation evaluates one exact pair, including contract
-compatibility, capability identifiers/versions/parameters, dependency
-constraints, scope/project restrictions, and external requirements. It
-uses explicit contractual rules, not embeddings, and does not authorize
-execution.
+- Contract compatibility.
+- Capability identifiers and versions.
+- Capability parameter constraints.
+- Dependency constraints.
+- Scope and project restrictions.
+- Applicable external dependency requirements.
 
-## 17. Diagnostics and recovery ports
+It uses explicit contractual rules, not embeddings or semantic similarity.
 
-Diagnostics and recovery are internal and separately authorized:
+Compatibility validation does not grant execution permissions.
 
-``` python
+## 17. Diagnostic and recovery ports
+
+These services are internal and separately authorized.
+
+```python
+@dataclass(frozen=True)
+class DiagnosticFinding:
+    code: str
+    severity: str
+    message: str
+    target_ref: AgentDefinitionRef | AgentImplementationRef | None
+    details: Mapping[str, object] | None = None
+
+
+@dataclass(frozen=True)
+class DiagnosticReport:
+    diagnostic_id: str
+    target_ref: AgentDefinitionRef | AgentImplementationRef | None
+    findings: tuple[DiagnosticFinding, ...]
+    completed_at: datetime
+    correlation_id: str
+```
+
+```python
 class IAgentRegistryDiagnosticService(Protocol):
+
     async def diagnose(
-        self, target_ref: AgentDefinitionRef | AgentImplementationRef | None,
-        context: OperationContext
+        self,
+        target_ref: AgentDefinitionRef | AgentImplementationRef | None,
+        context: OperationContext,
     ) -> AgentRegistryResult[DiagnosticReport]: ...
 
+
 class IAgentRegistryRecoveryService(Protocol):
+
     async def reconcile_operation(
-        self, operation_id: str, context: OperationContext
+        self,
+        operation_id: str,
+        context: OperationContext,
     ) -> AgentRegistryResult[AgentRegistryOperation]: ...
 ```
 
-`DiagnosticReport` is a read-only report of catalog, reference,
-fingerprint, default, dependency, operation, repository, and Outbox
-consistency. Recovery reconciles incomplete/unknown operations; it never
-bypasses validation or approval and never changes immutable artifacts.
+Diagnostics are read-only.
+
+Recovery reconciles incomplete or unknown operations. It never bypasses validation or approval, changes immutable artifacts, instantiates agents or modifies active execution snapshots.
 
 ## 18. Repository and integration ports
 
-Repository interfaces should expose domain-oriented operations rather
-than raw database access. At minimum, the implementation requires
-persistence ports for definitions, implementations, defaults,
-operations, validation reports, and event/outbox records.
+Repository interfaces must expose domain-oriented operations rather than raw database access.
+
+The implementation requires persistence ports for:
+
+- Definition content.
+- Definition lifecycle records.
+- Implementation content.
+- Implementation lifecycle records.
+- Default associations.
+- Operations.
+- Validation reports.
+- Resolution records, where persistence is required by the implementation policy.
+- Event and Outbox records.
 
 Integration dependencies:
 
--   `ContractRegistry`: contract lookup and version compatibility
-    metadata;
--   `ArtifactRepository`: artifact metadata and integrity lookup;
--   `AuthorizationService`: centralized policy decisions;
--   `ConfigurationManager`: operational limits and policies;
--   `EventPublisher`: Outbox-backed event publication.
+**ContractRegistry**
+- Contract lookup.
+- Version compatibility metadata.
 
-AgentManager is the consumer of the public facade.
-AgentImplementationLoader verifies the artifact referenced by a
-resolution. No registry interface should expose an execution method.
+**ArtifactRepository**
+- Artifact metadata lookup.
+- Integrity and fingerprint verification.
+- Artifact availability information.
+
+**AuthorizationService**
+- Central authorization decisions.
+- Trusted actor identity and applicable policy context.
+
+**ApprovalService**
+- Retrieval and verification of applicable human approval decisions.
+
+**ConfigurationManager**
+- Operational limits and validation policies.
+
+**EventPublisher**
+- Outbox-backed event publication.
+
+AgentManager is the consumer of the public AgentRegistry facade.
+
+AgentImplementationLoader verifies the artifact referenced by a resolution.
+
+No AgentRegistry interface exposes an execution method.
 
 ## 19. Error mapping
 
-The facade maps internal failures to the public error codes. At minimum:
+The public facade maps internal failures to the defined error codes.
 
--   missing definition/implementation → corresponding not-found code;
--   multiple eligible candidates → `AMBIGUOUS_RESOLUTION`;
--   failed pair validation → `INCOMPATIBLE_IMPLEMENTATION`;
--   invalid transition → `INVALID_STATE_TRANSITION`;
--   duplicate exact version → `DUPLICATE_VERSION`;
--   dependency failure/cycle → `DEPENDENCY_ERROR`;
--   artifact fingerprint/reference mismatch → `INTEGRITY_ERROR`;
--   denied action → `AUTHORIZATION_FAILED`;
--   stale registry version → `CONCURRENCY_CONFLICT`;
--   configured limit exceeded → `RESOURCE_LIMIT_EXCEEDED`;
--   unresolved outcome → `OPERATION_UNKNOWN`.
+At minimum:
 
-Internal exceptions are logged with correlation identifiers and
-converted to safe public errors.
+- Missing definition → `DEFINITION_NOT_FOUND`.
+- Missing implementation → `IMPLEMENTATION_NOT_FOUND`.
+- Missing default association → `DEFAULT_NOT_FOUND`.
+- Multiple eligible definition versions or implementation candidates → `AMBIGUOUS_RESOLUTION`.
+- Failed exact-pair compatibility → `INCOMPATIBLE_IMPLEMENTATION`.
+- Invalid lifecycle transition → `INVALID_STATE_TRANSITION`.
+- Failed validation → `VALIDATION_FAILED`.
+- No longer applicable validation report → `VALIDATION_STALE`.
+- Duplicate exact version → `DUPLICATE_VERSION`.
+- Dependency failure or cycle → `DEPENDENCY_ERROR`.
+- Artifact fingerprint or reference mismatch → `INTEGRITY_ERROR`.
+- Denied operation → `AUTHORIZATION_FAILED`.
+- Stale registry version → `CONCURRENCY_CONFLICT`.
+- Configured limit exceeded → `RESOURCE_LIMIT_EXCEEDED`.
+- In-progress operation conflict → `OPERATION_IN_PROGRESS`.
+- Unresolved outcome → `OPERATION_UNKNOWN`.
+- Malformed request → `INVALID_REQUEST`.
+
+Internal exceptions are logged with correlation identifiers and converted to safe public errors.
 
 ## 20. Contract invariants
 
 Every implementation must preserve these invariants:
 
-1.  Registered version content is immutable.
-2.  Scope isolation is enforced on reads and writes.
-3.  Registration never implies activation.
-4.  Activation requires exact-version validation and applicable
-    approval.
-5.  Resolution returns one exact compatible pairing or a defined error.
-6.  Latest-version selection is never implicit.
-7.  A default is explicit, unique, active, and compatible.
-8.  Resolution does not grant permissions or instantiate an agent.
-9.  Existing execution snapshots are not changed by registry updates.
-10. Unauthorized operations do not mutate persistent state.
-11. Events are outbox-backed and consumers must be idempotent.
-12. Unknown operation outcomes are reconciled before retry.
+1. Registered definition and implementation content is immutable.
+2. Lifecycle status is managed separately from versioned content.
+3. Scope isolation is enforced on reads and writes.
+4. Registration never implies activation.
+5. Validation is bound to an exact version.
+6. Activation requires applicable validation and approval.
+7. Resolution returns one exact compatible pairing or a defined error.
+8. Latest-version selection is never implicit.
+9. Multiple eligible candidates without an explicit selection produce ambiguity.
+10. A default is explicit, unique, active and compatible.
+11. A default change affects future resolutions only.
+12. Resolution does not grant permissions or instantiate an agent.
+13. AgentManager, not AgentRegistry, creates the execution snapshot.
+14. Existing execution snapshots are not changed by registry updates.
+15. Unauthorized operations do not mutate persistent state.
+16. Events are Outbox-backed and consumers must be idempotent.
+17. Unknown operation outcomes are reconciled before retry.
+18. Dependency validation does not grant access to the referenced resource.
+19. AgentRegistry never executes implementation code.
+20. No automatic implementation substitution is permitted.

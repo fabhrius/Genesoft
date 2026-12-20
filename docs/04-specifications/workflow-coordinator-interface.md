@@ -687,9 +687,21 @@ WorkflowCoordinator must not implement a competing transition matrix.
 
 ### 7.3 TaskService
 
-TaskService owns task business operations and dependencies.
+TaskService owns task business operations, task state, assignments, priorities, dependencies, and task lifecycle transitions.
 
-Conceptually:
+WorkflowCoordinator interacts with TaskService exclusively through its public application-service interface.
+
+It must not access TaskService repositories or internal implementation components.
+
+The authoritative TaskService contracts are defined in:
+
+`docs/04-specifications/task-service-interface.md`
+
+WorkflowCoordinator must use those contracts directly rather than defining alternative task request or result structures.
+
+#### 7.3.1 Required Interface
+
+The relevant TaskService operations are:
 
 ```python
 class TaskService(Protocol):
@@ -702,19 +714,136 @@ class TaskService(Protocol):
 
     def list_project_tasks(
         self,
-        project_id: str
-    ) -> tuple["TaskSnapshot", ...]:
+        query: "TaskListQuery"
+    ) -> "TaskListResult":
         ...
 
     def request_activation(
         self,
-        task_id: str,
-        reason: str
+        request: "TaskActivationRequest"
     ) -> "TaskOperationResult":
         ...
 ```
 
-TaskService remains authoritative for task eligibility validation, dependency rules, and status transitions.
+The referenced contracts are defined by the TaskService interface specification.
+
+WorkflowCoordinator must not redefine these types or introduce incompatible alternatives.
+
+#### 7.3.2 Task Retrieval
+
+`get_task`:
+
+- Retrieves the latest persisted task snapshot.
+- Returns `None` when the task does not exist.
+- Does not modify task state.
+- Provides authoritative task information for workflow evaluation.
+- Must not be interpreted as an authorization decision.
+
+WorkflowCoordinator must use the returned task snapshot as the authoritative source for task information.
+
+It must not maintain an independent copy of task lifecycle state.
+
+#### 7.3.3 Project Task Listing
+
+`list_project_tasks`:
+
+- Uses `TaskListQuery` to identify the project, filters, pagination limit, and cursor.
+- Returns `TaskListResult`.
+- Respects the filtering and pagination semantics defined by TaskService.
+- Returns only tasks belonging to the requested project.
+- Does not modify task state.
+
+WorkflowCoordinator must handle pagination explicitly when it needs to evaluate more tasks than fit in a single result page.
+
+It must not assume that a single query returns every task in a project.
+
+When multiple pages are required, WorkflowCoordinator must account for the fact that each page is evaluated against the data available at the time of that query.
+
+It must not assume that multiple page requests represent one global database snapshot.
+
+If relevant task information changes during evaluation, WorkflowCoordinator must revalidate the affected task state before executing an action based on that information.
+
+#### 7.3.4 Task Activation
+
+`request_activation`:
+
+- Uses `TaskActivationRequest`.
+- Includes the task identifier and expected task version as defined by the TaskService contract.
+- Includes `TaskRequestMetadata` for correlation, causation, and idempotency.
+- Requests activation through TaskService.
+- Returns `TaskOperationResult`.
+
+TaskService remains authoritative for:
+
+- Validating the current task state.
+- Verifying that dependencies are satisfied.
+- Checking task activation prerequisites.
+- Applying the permitted lifecycle transition.
+- Enforcing optimistic concurrency.
+- Persisting the resulting task state.
+- Recording the corresponding operation and event information.
+
+WorkflowCoordinator must not independently implement or bypass these rules.
+
+A successful activation changes the task state from `READY` to `ACTIVE`, according to the TaskService lifecycle contract.
+
+It does not imply that:
+
+- An agent has been invoked.
+- A technical execution has started.
+- An artifact has been produced.
+- The task has been completed.
+
+Those operations remain the responsibility of their respective platform components.
+
+#### 7.3.5 Version and Concurrency Handling
+
+WorkflowCoordinator must use the task version obtained from the authoritative task snapshot when constructing an activation request.
+
+If TaskService reports a version mismatch:
+
+1. WorkflowCoordinator must not repeat the request with an outdated version.
+2. It must retrieve the latest task snapshot.
+3. It must reevaluate whether activation remains applicable.
+4. It may produce a new action only after the relevant conditions have been revalidated.
+
+A version mismatch must not be interpreted as a successful activation.
+
+If the activation outcome is `UNKNOWN`, WorkflowCoordinator must reconcile the operation before considering another activation request.
+
+It must not blindly repeat an operation whose outcome may already have been committed.
+
+#### 7.3.6 Responsibility Boundaries
+
+WorkflowCoordinator is responsible for:
+
+- Determining when task information is relevant to workflow evaluation.
+- Identifying tasks that may be eligible for activation.
+- Planning logical workflow actions.
+- Coordinating activation requests through the authorized application path.
+- Interpreting TaskService operation results.
+- Reassessing workflow progression after task state changes.
+
+TaskService is responsible for:
+
+- Task business state.
+- Task eligibility validation.
+- Dependency integrity.
+- Assignment and priority information.
+- Task lifecycle transitions.
+- Task operation persistence and history.
+
+WorkflowCoordinator must not:
+
+- Modify task persistence directly.
+- Reimplement the task transition matrix.
+- Override task dependencies.
+- Treat assignment as authorization.
+- Invoke agents directly through task assignment information.
+- Treat task activation as technical execution.
+- Infer task completion from execution results without the required acceptance conditions.
+
+All privileged operations remain subject to the platform's centralized Orchestrator authorization path.
 
 ### 7.4 ApprovalService
 

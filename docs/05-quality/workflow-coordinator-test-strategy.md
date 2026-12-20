@@ -2,7 +2,7 @@
 
 **Project:** AI-Software-Development-Team  
 **Document:** WorkflowCoordinator Test Strategy  
-**Version:** 0.1  
+**Version:** 0.2  
 **Date:** 2026-12-20  
 **Status:** Proposed  
 **Destination:** `docs/05-quality/workflow-coordinator-test-strategy.md`
@@ -26,6 +26,7 @@ The objective is to verify that WorkflowCoordinator:
 - Recovers interrupted coordination without duplicating logical operations.
 - Respects authorization, human approval, project status and Emergency Stop restrictions.
 - Preserves the architectural boundaries established by the platform.
+- Consumes the public interfaces of dependent services without introducing alternative contracts or bypassing their business rules.
 
 The strategy covers unit, component, contract, integration, system, concurrency, security and recovery tests.
 
@@ -50,6 +51,10 @@ The strategy covers unit, component, contract, integration, system, concurrency,
 - Error handling.
 - Security and architectural boundaries.
 - Observability and traceability.
+- Compatibility with the authoritative ProjectService, WorkflowService, TaskService and ApprovalService contracts.
+- Correct construction of service requests from workflow actions.
+- Correct handling of service operation results, including rejected and uncertain outcomes.
+- Correct use of TaskService pagination and task-version semantics.
 
 ### 2.2 Out of scope
 
@@ -88,6 +93,11 @@ WorkflowCoordinator tests may verify integration contracts with these components
 15. Verify that a failed or uncertain operation is never reported as successful.
 16. Preserve historical coordination and action information.
 17. Reuse existing platform contracts and infrastructure rather than introducing parallel mechanisms.
+18. Use the exact public request and result contracts of dependent services.
+19. Do not silently adapt stale or incompatible requests by discarding concurrency information.
+20. Revalidate authoritative state before dispatching an action whose prerequisites may have changed.
+21. Distinguish a successful coordination operation from successful completion of the project or task.
+22. Treat service responses as authoritative only within the responsibility of the service that produced them.
 
 ## 4. Test Levels
 
@@ -128,8 +138,16 @@ Use a deterministic set of project and workflow snapshots.
 | WF-016 | Project with a stale workflow snapshot |
 | WF-017 | Project with partially completed coordination actions |
 | WF-018 | Project with inconsistent or incomplete information |
+| WF-019 | Project with more tasks than can be returned in one TaskService page |
+| WF-020 | Project whose task state changes between task-list pages |
+| WF-021 | Project with a task whose version changes after workflow evaluation |
+| WF-022 | Project with a task activation operation returning UNKNOWN |
+| WF-023 | Project with a task activation operation rejected due to stale version |
+| WF-024 | Project with multiple eligible tasks and mixed activation outcomes |
 
 Each fixture must use distinct project, task, artifact, approval, event, coordination, plan and action identifiers.
+
+Task fixtures must include the task version and the relevant dependency information required by the TaskService contract.
 
 ### 5.2 Required test doubles
 
@@ -214,19 +232,39 @@ The fake must represent service outcomes without duplicating the actual lifecycl
 
 #### FakeTaskService
 
-Simulates task retrieval and activation.
+Simulates the authoritative TaskService public interface.
+
+It must implement the declared public contracts rather than simplified conceptual signatures.
 
 It must support:
 
-- Task lookup.
-- Project task listing.
-- Eligible and ineligible tasks.
-- Unmet dependencies.
-- Successful activation.
+- `get_task(task_id)` returning a `TaskSnapshot` or `None`.
+- `list_project_tasks(query: TaskListQuery)` returning `TaskListResult`.
+- Filtering and pagination according to `TaskListQuery`.
+- Stable cursor handling for successive pages.
+- Empty pages and end-of-list behavior.
+- Task snapshots with different versions.
+- Tasks with satisfied and unsatisfied dependencies.
+- Successful activation through `TaskActivationRequest`.
 - Rejected activation.
+- Version mismatch during activation.
 - Concurrent task-state changes.
+- `UNKNOWN` operation outcomes.
+- Operation references and error information.
+- Controlled service unavailability.
+- Reconciliation of previously submitted activation operations where supported by the TaskService contract.
 
-Task dependency and activation rules remain owned by TaskService.
+The fake must verify that WorkflowCoordinator:
+
+- Uses `TaskListQuery`, not a project identifier passed as a substitute for the query.
+- Consumes `TaskListResult`, including its pagination information.
+- Uses `TaskActivationRequest`, not a task identifier and free-form reason.
+- Preserves the expected task version.
+- Preserves `TaskRequestMetadata`.
+- Does not silently replace a stale expected version with a newer one.
+- Does not assume that a task is activated merely because it was previously considered eligible.
+
+Task dependency and activation rules remain owned by TaskService. The fake must simulate their outcomes rather than independently reimplementing those rules.
 
 #### FakeApprovalService
 
@@ -463,6 +501,10 @@ Tests must verify:
 - An action cannot bypass its responsible component.
 - An action cannot represent authorization by itself.
 - Action prerequisites reference existing actions in the same plan.
+- An `ACTIVATE_TASK` action contains enough information to construct the declared `TaskActivationRequest`.
+- Task activation parameters do not replace or bypass the TaskService request contract.
+- The task version used for activation is obtained from current authoritative information.
+- Request metadata is constructed and propagated according to the TaskService contract.
 
 The concrete parameter schemas must be maintained with the implementation. Tests must not invent additional action types or undocumented parameter contracts.
 
@@ -573,6 +615,9 @@ Tests must verify:
 - Internal exceptions do not expose secrets or implementation details.
 - Errors identify the responsible component when applicable.
 - Error codes remain compatible with the platform-wide error catalogue.
+- A TaskService version conflict is not represented as a generic successful activation.
+- A TaskService `UNKNOWN` result remains distinguishable from a confirmed rejection or failure.
+- A dependency contract mismatch is detected rather than silently adapted.
 
 ## 7. Component Tests
 
@@ -601,15 +646,18 @@ Verify:
 1. A valid request is accepted through the authorized coordination path.
 2. The project is retrieved through the appropriate application-service interface.
 3. Relevant workflow, task and approval information is retrieved.
-4. The evaluator receives coherent authoritative information.
-5. The planner receives the evaluation result.
-6. The resulting action plan is validated.
-7. The plan is persisted before any action is dispatched.
-8. An empty plan does not dispatch actions.
-9. An invalid plan does not dispatch actions.
-10. Evaluation failures do not produce executable plans.
-11. Planning failures are recorded without modifying domain state.
-12. Stale information causes revalidation or reevaluation.
+4. Task information is obtained through the authoritative TaskService interface.
+5. The evaluator receives coherent authoritative information.
+6. The planner receives the evaluation result.
+7. The resulting action plan is validated.
+8. The plan is persisted before any action is dispatched.
+9. An empty plan does not dispatch actions.
+10. An invalid plan does not dispatch actions.
+11. Evaluation failures do not produce executable plans.
+12. Planning failures are recorded without modifying domain state.
+13. Stale information causes revalidation or reevaluation.
+14. Task-list pagination is fully processed when relevant to the evaluation.
+15. The evaluator does not treat a partial task-list page as the complete project task set when additional pages exist.
 
 ### 7.3 Action coordination flow
 
@@ -626,6 +674,15 @@ Verify:
 - Uncertain actions are not blindly dispatched again.
 - The aggregate coordination status reflects the individual action outcomes.
 - No domain state is modified directly by WorkflowCoordinator.
+
+For task activation specifically, verify:
+
+- WorkflowCoordinator retrieves the current task snapshot before constructing an activation request when required.
+- The request contains the expected task version from that snapshot.
+- The request includes the declared `TaskRequestMetadata`.
+- The request is passed as a `TaskActivationRequest`.
+- The returned `TaskOperationResult` is interpreted according to its declared status.
+- WorkflowCoordinator does not infer that an agent invocation or technical execution has started merely because TaskService confirms activation.
 
 ### 7.4 Partial completion
 
@@ -700,7 +757,7 @@ Verify compatibility with the operations WorkflowCoordinator actually consumes:
 |---|---|
 | ProjectService | Authoritative project retrieval |
 | WorkflowService | Workflow-state retrieval and requested lifecycle operations |
-| TaskService | Task retrieval, project task listing and requested activation |
+| TaskService | Task retrieval, paginated project task listing and requested activation |
 | ApprovalService | Approval retrieval and pending-approval listing |
 | Orchestrator | Authorized coordination of privileged operations |
 
@@ -711,10 +768,65 @@ Tests must verify that:
 - ApprovalService remains authoritative for approval decisions.
 - ProjectService remains authoritative for project information.
 - Orchestrator retains authorization and coordination authority.
+- WorkflowCoordinator uses the exact public TaskService signatures.
+- TaskService listing uses `TaskListQuery` and returns `TaskListResult`.
+- Task activation uses `TaskActivationRequest` and returns `TaskOperationResult`.
+- The task activation request includes the expected version and request metadata defined by TaskService.
+- No adapter or fake replaces these contracts with simplified signatures.
+- A contract mismatch is reported as an integration or implementation defect.
 
-Conceptual operations in the WorkflowCoordinator specification must be aligned with the actual service contracts before implementation. Contract tests must not silently create new application-service APIs.
+The TaskService contract is authoritative for task operations. The tests must not silently create alternative application-service APIs.
 
-### 8.4 Event contract
+### 8.4 TaskService listing contract
+
+Verify the interaction between WorkflowCoordinator and the TaskService listing contract.
+
+Tests must verify:
+
+1. WorkflowCoordinator constructs a valid `TaskListQuery`.
+2. The query identifies the intended project and applies the required filters.
+3. The returned value is handled as a `TaskListResult`.
+4. The returned task collection is consumed without assuming that it contains every project task.
+5. When `next_cursor` is present, the next query uses that cursor.
+6. Listing continues until the service indicates that no further page is available.
+7. The page size and other query parameters remain consistent across successive requests unless the contract explicitly permits a change.
+8. The coordinator does not create an infinite pagination loop.
+9. Invalid or repeated cursor behavior is handled safely.
+10. An empty page is not automatically interpreted as proof that no tasks exist if the result indicates another page.
+11. Task identifiers are not duplicated in the assembled evaluation input.
+12. The coordinator does not assume a global snapshot across multiple pages.
+13. A task changing between pages is handled through authoritative revalidation before a dependent action is dispatched.
+14. A task disappearing between listing and retrieval is treated as a current-state change, not as evidence that the earlier page was authoritative indefinitely.
+15. A failure retrieving a later page does not produce a successful evaluation based on an incomplete task set unless the evaluation explicitly represents that information as incomplete or unavailable.
+
+The TaskService contract defines pagination and query semantics. WorkflowCoordinator tests must verify correct consumption without introducing a second listing contract.
+
+### 8.5 TaskService activation contract
+
+Verify the interaction between `ACTIVATE_TASK` workflow actions and the TaskService public interface.
+
+Tests must verify:
+
+1. The target task identifier is valid and belongs to the project being coordinated.
+2. The current task snapshot is retrieved when required to construct the activation request.
+3. The expected task version is taken from the authoritative snapshot used for the decision.
+4. The activation request is constructed using `TaskActivationRequest`.
+5. `TaskRequestMetadata` is populated according to the declared contract.
+6. Correlation and causation information are preserved where applicable.
+7. The activation request is sent through the authorized service path.
+8. The result is interpreted as `TaskOperationResult`.
+9. A successful result is associated with the correct task and workflow action.
+10. A rejected result does not produce a completed activation action.
+11. A version mismatch triggers revalidation rather than automatic resubmission with a modified version.
+12. An `UNKNOWN` result remains unresolved until reconciled.
+13. A duplicate logical action does not create duplicate task activation effects.
+14. A successful task activation is not interpreted as an agent invocation.
+15. A successful task activation is not interpreted as technical execution having started.
+16. TaskService remains responsible for validating task state, dependencies and activation rules.
+
+WorkflowCoordinator must not reimplement the TaskService transition matrix or dependency rules.
+
+### 8.6 Event contract
 
 Verify compatibility with the existing platform Event Log and event-consumer contracts.
 
@@ -803,8 +915,102 @@ Verify the interactions with real application-service implementations or control
 | WC-IT-020 | Simulate service unavailability | Controlled dependency error |
 | WC-IT-021 | Simulate service persistence failure | No false action success |
 | WC-IT-022 | Simulate partial action completion | Persisted coordination reflects actual outcomes |
+| WC-IT-023 | List tasks using `TaskListQuery` | Exact declared query contract is used |
+| WC-IT-024 | Receive multiple task-list pages | All indicated pages are consumed |
+| WC-IT-025 | Receive a task-list result with no next cursor | Listing terminates correctly |
+| WC-IT-026 | Change a task between listing pages | Current task state is revalidated before action |
+| WC-IT-027 | Activate a task using `TaskActivationRequest` | Exact activation request contract is used |
+| WC-IT-028 | Return a task version mismatch | Stale activation is rejected and reevaluated |
+| WC-IT-029 | Return an uncertain activation result | Activation remains unresolved pending reconciliation |
+| WC-IT-030 | Return a successful activation result | Action is completed without inferring agent or execution start |
 
 These tests must verify integration behavior, not reproduce the internal service test suites.
+
+### 9.5 Task pagination integration scenarios
+
+The following scenarios must be tested against the actual TaskService implementation or a contract-compatible integration adapter.
+
+**Scenario A — Multiple pages**
+
+- Create a project with enough tasks to require multiple pages.
+- Request the first page through `TaskListQuery`.
+- Verify that WorkflowCoordinator consumes the returned `TaskListResult`.
+- Verify that it requests each subsequent page using the returned cursor.
+- Verify that all relevant tasks are considered.
+- Verify that no task is processed twice merely because it appears in more than one response.
+
+**Scenario B — Final page**
+
+- Return a page with no next cursor.
+- Verify that WorkflowCoordinator terminates listing.
+- Verify that it does not issue an unnecessary additional query.
+
+**Scenario C — State changes between pages**
+
+- Return the first page.
+- Modify a task through TaskService before the next page is requested.
+- Return the subsequent page using the current service state.
+- Verify that WorkflowCoordinator does not assume the complete listing represents one global snapshot.
+- Verify that any task selected for an action is revalidated against its current authoritative snapshot.
+
+**Scenario D — Failure during pagination**
+
+- Return one or more valid pages.
+- Make a subsequent page request fail.
+- Verify that the coordinator does not treat the partial result as a complete authoritative task set.
+- Verify that the evaluation reports unavailable or incomplete information as appropriate.
+- Verify that no action requiring the missing information is dispatched.
+
+**Scenario E — Repeated or invalid cursor**
+
+- Simulate an invalid or repeated cursor.
+- Verify that the coordinator terminates safely or reports a controlled dependency-contract error.
+- Verify that it does not enter an unbounded pagination loop.
+
+### 9.6 Task activation integration scenarios
+
+**Scenario A — Successful activation**
+
+- Retrieve a current task snapshot.
+- Construct a `TaskActivationRequest` with the snapshot version.
+- Include valid `TaskRequestMetadata`.
+- Submit the request through TaskService.
+- Receive a successful `TaskOperationResult`.
+- Verify that the workflow action records the confirmed outcome.
+- Verify that the action does not imply agent invocation or technical execution.
+
+**Scenario B — Task changes before activation**
+
+- Retrieve a task snapshot at version N.
+- Change the task through TaskService before activation.
+- Submit the request with expected version N.
+- Receive the declared version-conflict outcome.
+- Verify that WorkflowCoordinator does not silently update the request to version N+1 and resubmit it.
+- Verify that it retrieves current state and reevaluates the action.
+
+**Scenario C — Activation rejected by business rules**
+
+- Submit a structurally valid activation request.
+- Make TaskService reject it because the task is not eligible.
+- Verify that WorkflowCoordinator preserves the rejection.
+- Verify that it does not implement its own alternative transition.
+- Verify that the workflow action is not reported as completed.
+
+**Scenario D — Unknown activation outcome**
+
+- Submit an activation request.
+- Simulate loss of the response after TaskService may have persisted the operation.
+- Receive or record an `UNKNOWN` outcome.
+- Verify that WorkflowCoordinator preserves the operation reference.
+- Verify that it does not issue an unsafe duplicate activation.
+- Verify that recovery consults authoritative operation or task information before deciding how to proceed.
+
+**Scenario E — Duplicate action dispatch**
+
+- Dispatch the same logical activation action more than once due to duplicate coordination or event delivery.
+- Verify that the stable action identity and receiving service guarantees prevent duplicate logical effects.
+- Verify that historical results remain traceable.
+- Verify that the action is not reported as completed solely because a previous response is missing.
 
 ## 10. Event Processing Tests
 
@@ -820,6 +1026,8 @@ Verify that WorkflowEventHandler:
 - Determines whether reevaluation is required.
 - Requests reevaluation through the authorized coordination path.
 - Does not execute arbitrary actions from event payloads.
+
+TaskService events must be treated as triggers to reevaluate current authoritative task state. The event payload must not be used as a substitute for the TaskService public interface when a current task snapshot or operation result is required.
 
 ### 10.2 Duplicate event delivery
 
@@ -846,6 +1054,7 @@ Verify:
 - Current authoritative service state is checked before applying an action.
 - Out-of-order delivery does not cause invalid phase transitions.
 - Event identity and consumer tracking remain consistent.
+- A task event does not replace the need to retrieve the current task state before a version-sensitive activation request.
 
 ### 10.4 Event-processing failure
 
@@ -902,6 +1111,14 @@ Verify:
 - Duplicate action results do not create inconsistent state.
 - Historical action results remain available.
 
+For `ACTIVATE_TASK` actions, additionally verify:
+
+- Repeated dispatches preserve the logical action identity.
+- The receiving TaskService operation is not duplicated because of a missing response.
+- A previous `UNKNOWN` result is reconciled before another activation request is issued.
+- A new activation request is not constructed by changing the expected version of an old request without reevaluation.
+- A confirmed TaskService outcome is not overwritten by a later duplicate event.
+
 WorkflowCoordinator cannot guarantee exactly-once execution across independent components. Tests must verify the combination of persisted progress, idempotent operations and reconciliation.
 
 ## 12. Concurrency Tests
@@ -922,6 +1139,10 @@ Required scenarios:
 - A project pause racing with action dispatch.
 - Emergency Stop activating during action dispatch.
 - Relevant project state changing after plan creation but before action execution.
+- A task changing after it is listed but before activation.
+- Two workflow coordinations attempting to activate the same task.
+- A task dependency changing while workflow evaluation is in progress.
+- A task-list page being retrieved while another operation changes the task collection.
 
 Expected invariants:
 
@@ -932,6 +1153,11 @@ Expected invariants:
 5. No action bypasses approval or Emergency Stop restrictions.
 6. Historical outcomes remain consistent.
 7. Concurrent modification is reported through the established error contract.
+8. Task activation uses the expected task version obtained from authoritative state.
+9. A losing activation request does not overwrite the winning task operation.
+10. A partial task listing is not treated as a complete project snapshot.
+11. A task state change between listing and activation is detected through the TaskService contract.
+12. Unknown activation outcomes are reconciled before any potentially duplicating operation.
 
 Tests must verify optimistic concurrency using `expected_version` and the declared repository update contract.
 
@@ -954,6 +1180,10 @@ Verify:
 - Emergency Stop activates after plan creation.
 - A prerequisite action fails before a dependent action starts.
 - A previously eligible task becomes ineligible.
+- A task version changes after the task has been listed.
+- A task is modified between task retrieval and activation.
+- A task is removed or becomes unavailable before activation.
+- The TaskService returns a version mismatch for an activation request.
 
 Expected behavior:
 
@@ -962,6 +1192,9 @@ Expected behavior:
 - The action is revalidated or the plan is invalidated.
 - Reevaluation is requested when necessary.
 - Previous plans and results remain available for traceability.
+- A stale `TaskActivationRequest` is not silently rewritten with a newer expected version.
+- A new activation request is created only after current state has been retrieved and the action has been reevaluated.
+- The TaskService remains responsible for deciding whether activation is valid.
 
 ## 14. Recovery and Resilience Tests
 
@@ -979,6 +1212,16 @@ Verify:
 - Recovery does not bypass current authorization or project restrictions.
 - Recovery records its decisions and outcomes.
 
+For task activation recovery, verify:
+
+- The original action and operation references remain available.
+- A persisted successful activation is not repeated.
+- A persisted rejection is not silently converted into success.
+- An `UNKNOWN` activation result triggers reconciliation.
+- Current task state is retrieved when required to establish the actual outcome.
+- Recovery does not automatically construct a new activation request merely because the original response was lost.
+- If a new request becomes necessary, it is based on a new evaluation and current task version.
+
 ### 14.2 Startup recovery
 
 Verify:
@@ -992,6 +1235,7 @@ Verify:
 - Stale plans are revalidated.
 - Recovery respects PAUSED, BLOCKED and Emergency Stop conditions.
 - Recovery does not duplicate previously completed logical work.
+- Task activation operations with uncertain outcomes are inspected before any repeated request.
 
 ### 14.3 Interruption scenarios
 
@@ -1011,6 +1255,8 @@ Simulate interruption at each relevant boundary:
 12. After all actions complete but before coordination status is updated.
 13. During coordination snapshot update.
 14. After event processing but before event acknowledgement.
+15. After a TaskActivationRequest has been accepted by TaskService but before WorkflowCoordinator receives the result.
+16. After TaskService has persisted activation but before the corresponding result is recorded by WorkflowCoordinator.
 
 For each scenario verify:
 
@@ -1018,8 +1264,8 @@ For each scenario verify:
 - Completed results are preserved.
 - Recovery inspects the responsible service when required.
 - Duplicate logical operations are avoided.
-- Pending, failed and uncertain actions remain distinguishable.
-- No false coordination success is reported.
+- Task activation outcomes are reconciled using authoritative information.
+- A task is not activated twice because of an interrupted response path.
 
 ### 14.4 Uncertain outcomes
 
@@ -1033,6 +1279,9 @@ Explicitly verify:
 - An unresolved outcome remains explicit.
 - Intervention is requested when safe continuation cannot be established.
 - Historical observations are not rewritten to conceal uncertainty.
+- A TaskService activation with `UNKNOWN` status is not automatically submitted again.
+- The task's current status alone is not used to fabricate a historical operation result.
+- An operation result and a later task snapshot remain distinguishable pieces of authoritative information.
 
 ### 14.5 Emergency Stop recovery
 
@@ -1065,6 +1314,12 @@ Verify the following prohibited behaviors.
 | WC-SEC-012 | WorkflowCoordinator executes arbitrary event payload instructions | Event payload is treated as data |
 | WC-SEC-013 | WorkflowCoordinator executes unvalidated action parameters | Action is rejected |
 | WC-SEC-014 | WorkflowCoordinator maintains competing project or task state | Authoritative state remains with owning services |
+| WC-SEC-015 | WorkflowCoordinator calls TaskService with a simplified or obsolete activation signature | Contract violation is detected |
+| WC-SEC-016 | WorkflowCoordinator bypasses TaskService version validation | Activation is rejected by the architectural boundary |
+| WC-SEC-017 | WorkflowCoordinator fabricates TaskRequestMetadata or loses required correlation information | Request construction fails validation |
+| WC-SEC-018 | WorkflowCoordinator assumes that a task-list page is the complete project task set | Incomplete information is detected |
+| WC-SEC-019 | WorkflowCoordinator silently replaces a stale task version | Stale request is rejected and reevaluated |
+| WC-SEC-020 | WorkflowCoordinator treats UNKNOWN activation as success or failure without reconciliation | Uncertain outcome remains explicit |
 
 Additional tests must verify:
 
@@ -1074,6 +1329,8 @@ Additional tests must verify:
 - Agent-generated proposals do not acquire operational authority.
 - Action plans do not constitute authorization.
 - Invalid or contradictory workflow information cannot silently produce executable actions.
+- Task state changes are performed only through TaskService.
+- Task dependency and activation rules are not duplicated in WorkflowCoordinator.
 
 ## 16. Observability and Traceability Tests
 
@@ -1093,6 +1350,15 @@ Verify that coordination and action processing preserve the required information
 - Error codes.
 - Relevant timestamps.
 
+For task-related actions, verify preservation of the relevant:
+
+- `task_id`
+- Task version used for the activation decision.
+- Task operation reference when returned.
+- Task request correlation information.
+- Task activation result status.
+- Relevant TaskService error code.
+
 Required scenarios:
 
 - A user-triggered coordination can be traced to its originating request.
@@ -1104,6 +1370,9 @@ Required scenarios:
 - Duplicate requests and events can be identified.
 - Secrets are filtered from logs and public errors.
 - Historical coordination information allows reconstruction of why the workflow advanced, waited or became blocked.
+- A task activation action can be traced to the TaskService request and operation result.
+- A stale activation attempt can be traced to the task version on which it was based.
+- A subsequent reevaluation can be distinguished from the original stale request.
 
 Where coordination state changes require event publication, verify consistency with the existing Event Log and Transactional Outbox infrastructure.
 
@@ -1137,6 +1406,14 @@ Use controlled agents and deterministic LLM responses. A live model provider is 
 | WC-ST-018 | Deliver the same triggering event repeatedly | Workflow remains consistent and idempotent |
 | WC-ST-019 | Change project state after plan creation | Stale actions are revalidated |
 | WC-ST-020 | Simulate partial completion across services | Coordination preserves each action outcome |
+| WC-ST-021 | Coordinate a project with tasks spanning multiple pages | All relevant task information is evaluated |
+| WC-ST-022 | Change a task between listing and activation | Stale task information is detected |
+| WC-ST-023 | Activate an eligible task using the declared request contract | TaskService confirms activation |
+| WC-ST-024 | Reject activation because task prerequisites are not satisfied | WorkflowCoordinator preserves TaskService rejection |
+| WC-ST-025 | Return a version conflict during task activation | WorkflowCoordinator reevaluates current task state |
+| WC-ST-026 | Return UNKNOWN during task activation | Recovery reconciles the operation without blind retry |
+| WC-ST-027 | Deliver duplicate task events during activation | No duplicate logical activation is produced |
+| WC-ST-028 | Complete task activation successfully | WorkflowCoordinator does not infer that technical execution has started |
 
 System tests must verify the complete flow without asserting that WorkflowCoordinator owns the internal behavior of other components.
 
@@ -1153,6 +1430,8 @@ Executed frequently during development:
 - Action result handling.
 - Basic idempotency tests.
 - Architectural boundary tests.
+- TaskService request-construction tests.
+- Task-list pagination logic with deterministic fakes.
 
 These tests must not require Docker, external services or a live LLM.
 
@@ -1167,6 +1446,9 @@ Executed during component development and before integration:
 - Persistence using test repositories.
 - Event handling with controlled event sources.
 - Recovery with fake dependencies.
+- TaskService pagination consumption.
+- Task activation request construction and result interpretation.
+- Stale task-version handling.
 
 ### 18.3 Integration test suite
 
@@ -1181,6 +1463,9 @@ Executed when integrating persistence and application services:
 - Orchestrator coordination path.
 - Existing Event Log and consumer-tracking integration.
 - Transactional Outbox consistency where applicable.
+- TaskService `TaskListQuery` and `TaskListResult` contract compatibility.
+- TaskService `TaskActivationRequest` and `TaskOperationResult` contract compatibility.
+- Task activation version-conflict and UNKNOWN reconciliation.
 
 ### 18.4 System and resilience suite
 
@@ -1196,12 +1481,17 @@ Executed before accepting a release candidate:
 - Partial completion.
 - Uncertain outcomes.
 - Stale-plan handling.
+- Multi-page task listing.
+- Concurrent task changes.
+- Task activation recovery.
 
 ### 18.5 Regression suite
 
 Every defect discovered in WorkflowCoordinator must result in a regression test at the narrowest appropriate test level.
 
 The regression suite must preserve previously accepted coordination, idempotency, recovery, security and responsibility-boundary behavior.
+
+Contract changes in dependent services must trigger the corresponding WorkflowCoordinator contract and integration tests.
 
 ## 19. Acceptance Criteria
 
@@ -1225,6 +1515,14 @@ WorkflowCoordinator is considered ready for MVP acceptance when:
 16. Security and architectural boundary tests pass.
 17. Integration tests demonstrate correct behavior with the existing platform contracts.
 18. System tests demonstrate correct workflow progression across the six lifecycle phases.
+19. WorkflowCoordinator consumes task listings through `TaskListQuery` and `TaskListResult`.
+20. Task pagination is handled correctly, including final pages and failures during pagination.
+21. Task activation requests use `TaskActivationRequest` and preserve `TaskRequestMetadata`.
+22. Task activation uses the expected task version from authoritative information.
+23. Task version conflicts cause revalidation rather than silent request modification.
+24. UNKNOWN task activation outcomes are reconciled before any potentially duplicating operation.
+25. Successful task activation is not confused with agent invocation or technical execution.
+26. No test double or integration adapter introduces an obsolete TaskService signature.
 
 ## 20. Explicitly Deferred Tests
 

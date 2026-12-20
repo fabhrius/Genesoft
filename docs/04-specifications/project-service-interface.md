@@ -2,9 +2,9 @@
 
 **Project:** AI-Software-Development-Team  
 **Document:** `project-service-interface.md`  
-**Version:** 0.1  
+**Version:** 0.2  
 **Date:** 2026-12-20  
-**Status:** Initial specification proposal  
+**Status:** Revised specification proposal  
 **Location:** `docs/04-specifications/project-service-interface.md`
 
 ---
@@ -45,6 +45,8 @@ All contracts must follow these principles:
 10. Concurrent updates must not silently overwrite newer information.
 11. Missing information must be represented explicitly.
 12. Errors must use the established platform error contract.
+13. A successful operation must have unambiguous persistence semantics.
+14. Operations that do not change state must not create artificial version increments or domain events.
 
 ## 3. Contract Conventions
 
@@ -64,17 +66,23 @@ A frozen dataclass containing a mutable dictionary is not sufficient by itself.
 
 Implementations must use immutable representations or defensive copies.
 
+Nested structures must be protected as well. A shallow copy is insufficient when nested dictionaries or collections remain externally mutable.
+
 ### 3.3. Identifiers
 
 Project identifiers are represented as strings.
 
 They must be stable, unique, and independent of project names.
 
+Project identifiers must not be reused after deletion or archival if those capabilities are introduced in a later version.
+
 ### 3.4. Timestamps
 
 Timestamps use timezone-aware `datetime` values.
 
 All persisted timestamps must use a consistent timezone convention. UTC is recommended.
+
+A timestamp must not be generated independently by different persistence operations if doing so could produce inconsistent ordering or history.
 
 ### 3.5. Optional information
 
@@ -85,6 +93,24 @@ Optional attributes must distinguish between:
 - Information not available.
 
 The implementation must not interpret missing information as permission to delete or reset existing data.
+
+For update requests, `None` means that the corresponding field is not being modified unless a contract explicitly defines a different meaning.
+
+For snapshots, `None` represents the absence of the corresponding value.
+
+### 3.6. Version numbers
+
+Project administrative versions and project-selection versions are independent.
+
+A project administrative update must not increment the selection version.
+
+A selection update must not increment a project's administrative version.
+
+Versions are monotonically increasing integers within their respective aggregate or persisted record.
+
+The initial project version is `1`.
+
+The initial project-selection version is `0`.
 
 ## 4. Enumerations
 
@@ -120,6 +146,31 @@ class ProjectOperationStatus(str, Enum):
 
 It must not be interpreted as failure.
 
+### 4.3. RepositoryUpdateStatus
+
+Defines the outcome of a conditional repository update.
+
+```python
+class RepositoryUpdateStatus(str, Enum):
+    UPDATED = "UPDATED"
+    UNCHANGED = "UNCHANGED"
+    NOT_FOUND = "NOT_FOUND"
+    VERSION_MISMATCH = "VERSION_MISMATCH"
+```
+
+Semantics:
+
+- `UPDATED`: the target existed, its expected version matched, and a state change was persisted.
+- `UNCHANGED`: the target existed and the requested resulting state was already present. No state change was persisted.
+- `NOT_FOUND`: the target project does not exist.
+- `VERSION_MISMATCH`: the target exists, but its current version differs from the expected version.
+
+`UNCHANGED` must not increment the version, update the modification timestamp, or produce a state-change event.
+
+`NOT_FOUND` and `VERSION_MISMATCH` must not modify persisted state.
+
+The repository must determine these outcomes atomically with the conditional update. It must not rely on a non-atomic read followed by an independent write.
+
 ## 5. Project Data Contracts
 
 ### 5.1. ProjectReference
@@ -146,6 +197,8 @@ Invariants:
 - `version` identifies a specific version when required.
 - Metadata must not contain credentials or secrets.
 - The reference does not transfer ownership of the referenced resource to ProjectService.
+- Metadata must be immutable from the consumer's perspective.
+- Reference identifiers must be interpreted according to the owning component's contract.
 
 ### 5.2. ProjectSnapshot
 
@@ -181,6 +234,8 @@ Invariants:
 - `created_at` cannot be later than `updated_at`.
 - Collection and mapping attributes must be immutable from the consumer's perspective.
 - References must identify valid resources according to their respective contracts.
+- `created_at` remains unchanged throughout the project's administrative updates.
+- `updated_at` changes only when an effective administrative change is persisted.
 
 The snapshot deliberately excludes:
 
@@ -213,6 +268,8 @@ The caller must not choose an identifier that could collide with an existing pro
 
 Initial repository and artifact references may be established later through their corresponding operations.
 
+The request must not contain project lifecycle state or attempt to initialize lifecycle transitions directly.
+
 ### 5.4. ProjectUpdateRequest
 
 Defines an administrative project update.
@@ -237,10 +294,13 @@ Semantics:
 - An empty tuple explicitly replaces the corresponding collection with an empty collection.
 - An empty string is not valid for `name`.
 - Updating `preferences` replaces the supplied preference structure according to the documented update semantics; it must not silently perform an undefined merge.
+- Unspecified fields remain unchanged.
 
 Configuration and repository references are updated through dedicated operations to preserve their validation and traceability requirements.
 
-The request must contain at least one actual change.
+The request must contain at least one supplied change.
+
+If the supplied values are equal to the persisted values, the operation is valid but has no effective change. The service must return the existing project state without incrementing its version or publishing a state-change event.
 
 ### 5.5. ProjectReferenceUpdateRequest
 
@@ -260,6 +320,12 @@ Only supported reference types may be used.
 
 The operation must validate the reference according to the owning component's contract.
 
+This request supports association or replacement of a reference. It does not define reference removal.
+
+Reference removal requires a separate explicit contract and must not be inferred from `None`.
+
+If the supplied reference is already associated with the project and no effective change is required, the operation must not increment the project version or publish a state-change event.
+
 ### 5.6. ProjectListQuery
 
 Defines project listing parameters.
@@ -275,8 +341,16 @@ The implementation must:
 
 - Enforce a configurable maximum limit.
 - Return deterministic ordering.
-- Avoid skipping or duplicating records during pagination under the documented consistency model.
+- Use `project_id` as the stable ordering key.
 - Treat cursors as opaque values.
+- Validate cursor structure and reject malformed cursors safely.
+- Apply a documented pagination consistency model.
+
+MVP pagination does not require a global snapshot spanning multiple requests.
+
+Each page is evaluated against the data available when that page is requested. Projects created or otherwise changed between requests may therefore affect later pages.
+
+The implementation must still use deterministic ordering and a cursor that identifies the continuation position. It must not promise snapshot isolation that it does not implement.
 
 ### 5.7. ProjectListResult
 
@@ -289,11 +363,15 @@ class ProjectListResult:
 
 An absent `next_cursor` indicates that no additional results are available for the current query.
 
+The returned collection must preserve the ordering defined by `ProjectListQuery`.
+
 ## 6. Project Selection Contracts
 
 Project selection is independent of lifecycle state.
 
 It identifies the project currently selected as the context for new user-facing operations.
+
+Selection is a single platform-level selection in the MVP.
 
 ### 6.1. ProjectSelectionSnapshot
 
@@ -308,6 +386,18 @@ class ProjectSelectionSnapshot:
 A `None` project identifier means that no project is currently selected.
 
 The selection version supports concurrency control.
+
+Initial state:
+
+- `project_id = None`
+- `updated_at = None`
+- `version = 0`
+
+A selection change increments the version by one.
+
+A request that leaves the selection unchanged does not increment the version and does not modify `updated_at`.
+
+`updated_at` records the time of the last effective selection change. It remains `None` until the first effective change.
 
 ### 6.2. ProjectSelectionRequest
 
@@ -335,6 +425,11 @@ The MVP must guarantee:
 5. Selection does not imply that the project is operationally `ACTIVE`.
 6. Selection does not resume a paused project.
 7. Selection does not initiate execution.
+8. A nonexistent project cannot become the selected project.
+9. A request that does not change the selected project does not increment the selection version.
+10. Selection version is independent of project administrative versions.
+
+If a selection request refers to a nonexistent project, it must return a controlled `NOT_FOUND` repository outcome or corresponding service error. The existing selection and its version must remain unchanged.
 
 ## 7. Operation Result Contracts
 
@@ -354,10 +449,12 @@ class ProjectOperationResult:
 Invariants:
 
 - `SUCCESS` must include the resulting project when the operation modifies or creates a project.
+- A successful operation with no effective change must include the current project snapshot.
 - `REJECTED` and `FAILED` must provide an appropriate error.
 - `UNKNOWN` must not be interpreted as a failed operation.
 - `operation_id` must identify the logical operation.
 - An operation result must not be rewritten to represent a later state change.
+- A successful no-op must not be represented as a failure or rejection.
 
 For operations where no project snapshot is returned, a more specific result contract may be introduced rather than assigning misleading semantics to this structure.
 
@@ -375,6 +472,25 @@ class ProjectSelectionResult:
 The result describes the selection operation only.
 
 It does not represent a lifecycle transition.
+
+A successful request that leaves the selection unchanged returns `SUCCESS` with the existing selection snapshot. It does not increment the selection version or publish a selection-change event.
+
+A rejected request involving a nonexistent project returns an appropriate error and must not return a fabricated selection snapshot as though the requested change had occurred.
+
+### 7.3. Result consistency
+
+The following combinations are valid:
+
+| Status | Snapshot | Error | Meaning |
+|---|---|---|---|
+| `SUCCESS` | Present | None | Operation completed; state is known. |
+| `REJECTED` | Optional | Present | Request was not accepted. |
+| `FAILED` | Optional | Present | Operation failed with a known outcome. |
+| `UNKNOWN` | Optional | Present or None | Final outcome cannot currently be established. |
+
+A result must not claim `SUCCESS` when persistence has not been confirmed.
+
+An `UNKNOWN` outcome must retain its `operation_id` for reconciliation.
 
 ## 8. Request Metadata and Idempotency
 
@@ -410,10 +526,19 @@ For a given idempotency key:
 - Repeated equivalent requests must return the established outcome.
 - Reuse with incompatible request content must be rejected.
 - A request with an uncertain outcome must be reconciled before a new project is created.
+- Concurrent equivalent requests must not create multiple projects.
+
+The idempotency scope must include the appropriate caller or authorization context so that unrelated actors cannot unintentionally share an operation identity.
+
+The implementation must use a stable representation or fingerprint of the logical request. Object identity or process-local memory must not be used as the sole mechanism.
+
+The idempotency record, project creation and required outbox record must be persisted atomically when they belong to the same creation transaction.
 
 Idempotency records must be retained for a period sufficient to prevent unsafe duplicate creation.
 
 The exact retention policy is a platform configuration decision.
+
+The interface explicitly guarantees creation idempotency. It does not imply that every update operation has a general request-level idempotency guarantee.
 
 ## 9. Public ProjectService Interface
 
@@ -484,8 +609,10 @@ class ProjectService(Protocol):
 - Enforces idempotency.
 - Generates a stable project identifier.
 - Persists the project.
+- Persists the idempotency operation record as part of the same logical transaction.
 - Publishes the appropriate domain event through the existing event infrastructure.
 - Returns the created project or a controlled operation outcome.
+- Does not directly initialize or transition project lifecycle state.
 
 `get_project`:
 
@@ -504,7 +631,8 @@ class ProjectService(Protocol):
 - Validates the requested administrative changes.
 - Checks `expected_version`.
 - Persists the update using optimistic concurrency.
-- Publishes the corresponding event.
+- Publishes the corresponding event only when an effective change is persisted.
+- Does not increment the version for an update that produces no effective change.
 
 `update_project_reference`:
 
@@ -512,17 +640,20 @@ class ProjectService(Protocol):
 - Validates its type and structure.
 - Checks `expected_version`.
 - Does not execute Git or artifact operations.
+- Does not publish a state-change event when the reference is already identical.
 
 `get_current_project`:
 
 - Returns the selected project, if any.
 - Returns `None` if there is no current selection.
 - Does not infer selection from project lifecycle status.
+- Must report an inconsistent persisted selection as a controlled consistency problem rather than silently inventing a project.
 
 `get_project_selection`:
 
 - Returns the selection state and its version.
 - Allows consumers to distinguish no selection from a missing project.
+- Returns the initialized empty selection snapshot when no project has been selected.
 
 `select_project`:
 
@@ -530,6 +661,8 @@ class ProjectService(Protocol):
 - Validates project existence when a project is supplied.
 - Uses optimistic concurrency.
 - Does not alter lifecycle state.
+- Does not increment the selection version for an unchanged selection.
+- Does not publish a selection-change event when no effective change occurs.
 
 ### 9.3. Lifecycle information
 
@@ -550,6 +683,8 @@ class WorkflowService(Protocol):
 ```
 
 This specification does not redefine the complete WorkflowService interface.
+
+The conceptual operation above is included only to clarify the boundary. Its exact contract must be established in the WorkflowService specification.
 
 ## 10. ProjectRepository Interface
 
@@ -586,7 +721,7 @@ class ProjectRepository(Protocol):
         self,
         project: ProjectSnapshot,
         expected_version: int
-    ) -> bool:
+    ) -> RepositoryUpdateStatus:
         ...
 ```
 
@@ -597,6 +732,7 @@ class ProjectRepository(Protocol):
 - Persists a new project.
 - Rejects duplicate project identifiers.
 - Enforces applicable uniqueness constraints.
+- Must not silently replace an existing project.
 
 `get_by_id`:
 
@@ -605,288 +741,13 @@ class ProjectRepository(Protocol):
 
 `list`:
 
-- Provides deterministic ordering and pagination.
+- Provides deterministic ordering by `project_id`.
+- Uses opaque continuation cursors.
+- Applies the pagination consistency model defined in section 5.6.
 - Does not expose infrastructure-specific cursor representations.
 
 `update`:
 
 - Applies an update only when the current persisted version matches `expected_version`.
-- Increments the persisted version on success.
-- Returns `False` when the expected version is stale.
-- Must not silently overwrite a newer version.
-
-The repository must not implement project authorization or lifecycle transition rules.
-
-## 11. Project Selection Repository
-
-Project selection is persisted independently from project lifecycle state.
-
-The implementation may use a separate repository interface or include these operations in the project persistence adapter.
-
-The logical contract is:
-
-```python
-class ProjectSelectionRepository(Protocol):
-
-    def get_selection(
-        self
-    ) -> ProjectSelectionSnapshot:
-        ...
-
-    def update_selection(
-        self,
-        project_id: str | None,
-        expected_version: int
-    ) -> bool:
-        ...
-```
-
-The persistence implementation must guarantee that no more than one project is selected.
-
-A selection update and its corresponding event must be committed atomically when the event is required.
-
-The implementation must not introduce a second selection store that can disagree with the authoritative persisted selection.
-
-## 12. Validation Requirements
-
-### 12.1. Project creation validation
-
-The service must validate:
-
-- Non-empty project name.
-- Valid description representation.
-- Valid objectives.
-- Valid restrictions.
-- Valid preference structure.
-- Supported configuration reference.
-- Valid request metadata.
-- Idempotency key requirements.
-
-Project names need not be globally unique unless an explicit product rule establishes that requirement.
-
-The stable project identifier is the primary uniqueness constraint.
-
-### 12.2. Project update validation
-
-The service must validate:
-
-- Existing project identity.
-- At least one actual change.
-- Valid expected version.
-- Valid replacement values.
-- Valid project configuration data.
-- Supported update semantics.
-
-### 12.3. Reference validation
-
-The service must validate:
-
-- Supported reference type.
-- Non-empty reference identifier.
-- Valid version representation where applicable.
-- Compatible metadata structure.
-
-Validation of the referenced resource's internal contents remains the responsibility of its owning component.
-
-### 12.4. Selection validation
-
-The service must validate:
-
-- The selected project exists.
-- The selection version is current.
-- The selection operation is permitted by the applicable platform policy.
-
-Selection must not implicitly activate or resume a project.
-
-## 13. Error Contract
-
-ProjectService must use the platform-wide `PlatformError` structure.
-
-The following error codes are relevant to its public operations:
-
-| Error code | Meaning |
-|---|---|
-| `INVALID_REQUEST` | Request structure or required metadata is invalid. |
-| `PROJECT_NOT_FOUND` | Requested project does not exist. |
-| `PROJECT_ALREADY_EXISTS` | Project identity conflicts with an existing record. |
-| `INVALID_PROJECT_DATA` | Project information violates a domain invariant. |
-| `INVALID_CONFIGURATION` | Configuration reference or data is invalid. |
-| `INVALID_PROJECT_REFERENCE` | A project reference is invalid or unsupported. |
-| `UNAUTHORIZED_OPERATION` | The operation is not authorized. |
-| `CONCURRENT_MODIFICATION` | Persisted version differs from the expected version. |
-| `IDEMPOTENCY_CONFLICT` | An idempotency key was reused with incompatible content. |
-| `DEPENDENCY_UNAVAILABLE` | A required component is unavailable. |
-| `OPERATION_OUTCOME_UNKNOWN` | The final operation outcome cannot be established. |
-| `RECOVERY_REQUIRED` | Reconciliation is required before continuing. |
-| `PERSISTENCE_ERROR` | Persistence failed. |
-| `INTERNAL_ERROR` | An unexpected internal failure occurred. |
-
-These codes must be reconciled with the central error catalogue before implementation.
-
-ProjectService must not introduce a competing error hierarchy.
-
-## 14. Event Integration
-
-### 14.1. Existing infrastructure
-
-ProjectService uses the platform's existing `EventPublisher`, Project Event Log, and Transactional Outbox infrastructure.
-
-It must not introduce a separate event repository or event delivery mechanism.
-
-### 14.2. Domain events
-
-The following event types are proposed:
-
-- `PROJECT_CREATED`
-- `PROJECT_INFORMATION_UPDATED`
-- `PROJECT_CONFIGURATION_UPDATED`
-- `PROJECT_REPOSITORY_LINKED`
-- `PROJECT_ARTIFACT_COLLECTION_LINKED`
-- `PROJECT_SELECTED`
-
-The final event catalogue must establish the canonical names and payload schemas.
-
-### 14.3. Event payload
-
-A project event should contain the applicable information:
-
-- Event identifier.
-- Project identifier.
-- Event type.
-- Timestamp.
-- Origin.
-- Correlation identifier.
-- Causation identifier, when applicable.
-- Resulting project version.
-- Relevant change information.
-
-Events must not include secrets or unnecessary project configuration contents.
-
-### 14.4. Atomicity
-
-When an operation changes project state and produces a domain event, both the state change and the corresponding outbox record must be persisted atomically where applicable.
-
-Event delivery is handled by the existing event-processing infrastructure.
-
-A delivery failure must not cause the project update to be repeated.
-
-## 15. Concurrency and Idempotency
-
-### 15.1. Project updates
-
-Every update must include the expected project version.
-
-A stale version results in `CONCURRENT_MODIFICATION`.
-
-The service must not automatically overwrite or merge conflicting changes without an explicit merge policy.
-
-### 15.2. Project selection
-
-Selection updates use an independent selection version.
-
-Concurrent changes must be rejected or reconciled through the established concurrency mechanism.
-
-### 15.3. Creation retries
-
-A repeated creation request with the same idempotency key and equivalent content must return the established logical outcome.
-
-A repeated request with different content must return `IDEMPOTENCY_CONFLICT`.
-
-### 15.4. Uncertain outcomes
-
-When an operation returns `UNKNOWN`, the service must preserve its operation identity and allow reconciliation.
-
-It must not blindly execute a second creation or update.
-
-## 16. Security and Authorization
-
-ProjectService operates within the platform's existing authorization architecture.
-
-The public contracts do not grant permissions.
-
-The service must:
-
-- Receive operations through the authorized application path.
-- Validate project identifiers and references.
-- Avoid exposing platform secrets.
-- Avoid exposing unrestricted filesystem or network locations.
-- Preserve project isolation.
-- Reject invalid or inconsistent data.
-- Avoid direct agent access to persistence.
-
-Authorization decisions remain the responsibility of the Orchestrator and the established authorization mechanisms.
-
-Internal validation is permitted as defense in depth.
-
-## 17. Observability
-
-ProjectService operations must support structured logging.
-
-Relevant fields include:
-
-- `project_id`
-- `operation_id`
-- `correlation_id`
-- `causation_id`
-- Operation type.
-- Previous version.
-- Resulting version.
-- Operation status.
-- Error code.
-- Timestamp.
-
-Sensitive configuration contents and credentials must never be logged.
-
-## 18. Contract Compatibility and Versioning
-
-This specification is version 0.1.
-
-Incompatible changes to public contracts require a new contract version.
-
-Compatible additions may be introduced without changing existing field semantics.
-
-Implementations must not depend on undocumented fields or implicit behavior.
-
-Changes to project lifecycle ownership must be reflected in the relevant architecture and WorkflowService contracts rather than introduced indirectly through ProjectService.
-
-## 19. Acceptance Criteria
-
-The interface is considered ready for implementation when:
-
-1. Project creation has an explicit request and result contract.
-2. Project identity is stable and independent of its name.
-3. Project retrieval has defined missing-project behavior.
-4. Project listing supports deterministic pagination.
-5. Administrative updates use optimistic concurrency.
-6. Project references have explicit types and validation.
-7. Project selection is independent of lifecycle state.
-8. Project selection supports concurrency control.
-9. Project creation supports idempotency.
-10. Uncertain outcomes are represented explicitly.
-11. Repository contracts are independent of infrastructure.
-12. Events use the established platform infrastructure.
-13. Errors use the platform error contract.
-14. ProjectService does not duplicate WorkflowService responsibilities.
-15. Contracts preserve immutability and traceability.
-
-## 20. Relationship with Other Documents
-
-This specification depends on:
-
-- `docs/03-architecture/project-service-design.md`
-- `docs/03-architecture/components.md`
-- `docs/03-architecture/project-lifecycle.md`
-- `docs/03-architecture/workflow-coordinator-design.md`
-- `docs/04-specifications/workflow-coordinator-interface.md`
-- `docs/04-specifications/agent-contracts.md`
-- The established platform error, event, and persistence contracts.
-
-The next document should be:
-
-`docs/05-quality/project-service-test-strategy.md`
-
-It will define the test levels, test doubles, functional cases, persistence tests, concurrency tests, idempotency tests, event tests, recovery scenarios, and architectural boundary tests.
-
----
-
-**End of document**
+- Increments the persisted version on `UPDATED`.
+- Returns `UNCHANGED` when the resulting

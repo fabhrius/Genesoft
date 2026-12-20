@@ -2,9 +2,9 @@
 
 **Project:** AI-Software-Development-Team  
 **Document:** `project-service-test-strategy.md`  
-**Version:** 0.1  
+**Version:** 0.2  
 **Date:** 2026-12-20  
-**Status:** Proposed  
+**Status:** Revised proposal  
 **Destination:** `docs/05-quality/project-service-test-strategy.md`
 
 ---
@@ -30,6 +30,13 @@ The objective is to verify that ProjectService:
 - Provides sufficient traceability for diagnosis and recovery.
 
 The strategy covers unit, component, contract, persistence, integration, concurrency, security, recovery and system-level tests.
+
+It must remain consistent with:
+
+- `project-service-design.md`
+- `project-service-interface.md`
+- The existing platform event and persistence contracts.
+- The existing WorkflowService and WorkflowCoordinator contracts.
 
 ## 2. Scope
 
@@ -78,6 +85,19 @@ The following responsibilities belong to other components and must not be reimpl
 
 ProjectService tests may verify integration contracts with these components but must not test their internal business rules.
 
+### 2.3. Contract version under test
+
+This strategy targets `project-service-interface.md` version 0.2.
+
+The test suite must verify the revised repository outcome contract:
+
+- `UPDATED`
+- `UNCHANGED`
+- `NOT_FOUND`
+- `VERSION_MISMATCH`
+
+It must not retain tests that assume repository update operations return only a boolean.
+
 ## 3. Testing Principles
 
 1. Test public contracts independently of implementation details.
@@ -98,6 +118,10 @@ ProjectService tests may verify integration contracts with these components but 
 16. Do not assume that a selected project is operationally active.
 17. Do not infer authorization from the identity or content of a request.
 18. Verify that no component boundary is bypassed.
+19. Distinguish effective state changes from valid no-op operations.
+20. Verify that no-op operations do not increment versions or produce state-change events.
+21. Test repository outcomes independently and verify their correct mapping to public service results.
+22. Verify referential integrity at the persistence transaction boundary, not only through application-level checks.
 
 ## 4. Test Architecture
 
@@ -134,13 +158,17 @@ Test doubles must expose enough control to simulate:
 - Duplicate identifiers.
 - Missing projects.
 - Stale versions.
+- Unchanged updates.
 - Persistence exceptions.
 - Event publication failures.
 - Interrupted operations.
 - Unknown operation outcomes.
 - Concurrent modifications.
+- Referential-integrity violations.
 
 A fake must not silently behave differently from the real repository contract.
+
+In particular, fake repositories must distinguish all four `RepositoryUpdateStatus` outcomes.
 
 ### 4.3. Test data
 
@@ -162,6 +190,37 @@ A common project fixture should include:
 
 Tests must not depend on a particular project name being globally unique unless a separate product rule explicitly requires it.
 
+Selection fixtures must include:
+
+- Selected project identifier or `None`.
+- Last effective selection timestamp or `None`.
+- Independent selection version.
+
+The initial selection fixture must be:
+
+```python
+ProjectSelectionSnapshot(
+    project_id=None,
+    updated_at=None,
+    version=0
+)
+```
+
+### 4.4. Deterministic execution
+
+Tests should control:
+
+- Time.
+- Identifier generation.
+- Repository state.
+- Event publication.
+- Transaction boundaries.
+- Concurrent execution order.
+
+Concurrency tests must use explicit synchronization mechanisms such as barriers, locks or controlled repository hooks.
+
+They must not depend on arbitrary sleeps to create a presumed race condition.
+
 ## 5. Contract Tests
 
 ### 5.1. Immutability
@@ -176,6 +235,8 @@ Test cases:
 - Nested preference structures cannot mutate persisted state indirectly.
 - Project references cannot be modified after being included in a snapshot.
 - Defensive copies or immutable representations prevent external mutation.
+- Mapping metadata cannot be changed indirectly through a retained reference.
+- Nested collections are protected against mutation.
 
 A frozen dataclass containing a mutable dictionary must not be considered sufficient protection.
 
@@ -190,6 +251,9 @@ Verify:
 - Timestamps use the required timezone convention.
 - References have compatible types.
 - Lifecycle phase and operational status are not included as authoritative project attributes.
+- `created_at` remains stable during updates.
+- `updated_at` changes only after an effective update.
+- Snapshot collections and mappings are externally immutable.
 
 ### 5.3. ProjectReference
 
@@ -202,6 +266,8 @@ Verify:
 - Metadata follows the required structure.
 - Credentials and secrets are not accepted as ordinary metadata.
 - The reference does not imply ownership of the referenced resource.
+- Metadata is immutable from the consumer's perspective.
+- The reference type is consistent with its destination project field.
 
 ### 5.4. ProjectCreationRequest
 
@@ -214,6 +280,8 @@ Verify:
 - Invalid configuration references are rejected.
 - Missing optional references are handled correctly.
 - Initial project information is normalized consistently.
+- Callers cannot supply an arbitrary project identifier.
+- Lifecycle state cannot be supplied through the creation request.
 
 ### 5.5. ProjectUpdateRequest
 
@@ -227,6 +295,11 @@ Verify:
 - Invalid names are rejected.
 - Preference replacement follows the specified semantics.
 - Unspecified fields remain unchanged.
+- A request with no supplied changes is rejected.
+- A request with supplied values identical to current values is accepted as a no-op.
+- A no-op does not increment the project version.
+- A no-op does not modify `updated_at`.
+- A no-op does not publish a state-change event.
 
 ### 5.6. ProjectSelectionRequest
 
@@ -236,6 +309,9 @@ Verify:
 - `None` explicitly clears the selection.
 - Invalid version values are rejected.
 - Selection requests do not contain lifecycle-transition semantics.
+- Selecting the currently selected project is a valid no-op.
+- Clearing an already empty selection is a valid no-op.
+- No-op selection requests do not increment the selection version or update its timestamp.
 
 ### 5.7. Operation results
 
@@ -250,11 +326,35 @@ Verify consistency between:
 Specific checks:
 
 - `SUCCESS` returns the appropriate resulting snapshot.
+- `SUCCESS` for a no-op returns the existing snapshot.
 - `REJECTED` contains an appropriate error.
 - `FAILED` contains an appropriate error.
 - `UNKNOWN` is not interpreted as a confirmed failure.
 - An operation result retains its original outcome.
 - A later state change does not rewrite a previously returned result.
+- A successful no-op is not reported as a rejection.
+- A successful result is not returned before persistence is confirmed.
+
+### 5.8. RepositoryUpdateStatus
+
+Verify all defined outcomes:
+
+- `UPDATED`.
+- `UNCHANGED`.
+- `NOT_FOUND`.
+- `VERSION_MISMATCH`.
+
+Verify that:
+
+- Each outcome has an unambiguous meaning.
+- `UPDATED` indicates an effective persisted change.
+- `UNCHANGED` indicates that the target already has the requested resulting state.
+- `NOT_FOUND` identifies a missing target.
+- `VERSION_MISMATCH` identifies a stale expected version.
+- `UNCHANGED` does not increment the version.
+- `NOT_FOUND` does not modify state.
+- `VERSION_MISMATCH` does not modify state.
+- Repository implementations do not return ambiguous boolean results.
 
 ## 6. Project Creation Tests
 
@@ -268,9 +368,14 @@ Verify that a valid creation request:
 4. Initializes version information correctly.
 5. Persists the project.
 6. Produces the required project-created event.
-7. Returns a successful result with the created snapshot.
+7. Persists the idempotency operation record.
+8. Returns a successful result with the created snapshot.
 
 Verify that the generated identifier is independent of the project name.
+
+Verify that the initial project version is `1`.
+
+Verify that project creation does not independently initialize lifecycle state.
 
 ### 6.2. Validation failures
 
@@ -284,8 +389,13 @@ Test:
 - Invalid configuration reference.
 - Invalid request metadata.
 - Missing required idempotency information.
+- Malformed idempotency key.
+- Unsupported reference type.
+- Invalid nested metadata.
 
 A rejected request must not create a project.
+
+A rejected request must not create an idempotency record that incorrectly represents a completed successful creation.
 
 ### 6.3. Project identity and uniqueness
 
@@ -296,6 +406,7 @@ Verify:
 - An existing identifier cannot be reused.
 - A duplicate identifier does not overwrite an existing project.
 - A failed creation does not leave a partially initialized project record.
+- A project identifier remains unchanged after administrative updates.
 
 ### 6.4. Initial lifecycle independence
 
@@ -309,6 +420,20 @@ ProjectService must not:
 
 When the wider application flow initializes workflow state, tests must verify that the operations remain independently traceable and recoverable.
 
+### 6.5. Atomic creation persistence
+
+Verify that the following records are consistent:
+
+- Project record.
+- Idempotency operation record.
+- Required outbox record.
+
+Test failure during each relevant persistence step.
+
+If the transaction fails, the system must not leave a successful project creation without its required idempotency and outbox state.
+
+If the commit outcome is uncertain, the service must not blindly repeat creation.
+
 ## 7. Project Retrieval Tests
 
 ### 7.1. Retrieval by identifier
@@ -320,6 +445,7 @@ Verify:
 - Returned information matches persisted administrative information.
 - References are returned consistently.
 - Lifecycle state is not fabricated or included as authoritative ProjectService data.
+- Returned snapshots do not expose mutable internal repository state.
 
 ### 7.2. Current project retrieval
 
@@ -330,6 +456,7 @@ Verify:
 - Selection references an existing project.
 - The returned project is obtained from authoritative project information.
 - A missing or inconsistent selected project is reported as a controlled consistency problem.
+- Retrieval does not repair or silently modify an inconsistent selection.
 
 ### 7.3. Retrieval isolation
 
@@ -340,6 +467,8 @@ Verify that retrieving one project does not:
 - Modify project lifecycle state.
 - Trigger execution.
 - Publish unrelated events.
+- Change project versions.
+- Change timestamps.
 
 ## 8. Project Listing Tests
 
@@ -353,28 +482,38 @@ Verify:
 - Invalid limits are rejected or normalized according to the contract.
 - The result contains valid project snapshots.
 - No unrelated operational data is included.
+- Ordering is deterministic.
 
 ### 8.2. Pagination
 
 Verify:
 
-- Ordering is deterministic.
+- Ordering is deterministic by `project_id`.
 - The first page returns the expected records.
 - Subsequent pages continue from the correct cursor.
 - The final page has no next cursor.
 - Invalid or malformed cursors are handled safely.
 - A cursor is opaque to consumers.
 - Pagination does not accidentally repeat or skip records under the documented consistency model.
+- A cursor cannot be interpreted as an arbitrary database query or unrestricted filter.
 
 ### 8.3. Changes during pagination
 
 Test project creation and updates between page requests.
 
-The implementation must follow a documented consistency model.
+The implementation must follow the documented MVP consistency model:
+
+- Each page is evaluated against the data available when that page is requested.
+- A global snapshot spanning multiple page requests is not guaranteed.
+- Ordering remains deterministic.
+- The cursor identifies the continuation position.
+- Changes between page requests may affect which records appear in subsequent pages.
+
+Tests must verify that the implementation does not promise snapshot consistency that it does not provide.
+
+Test additions and changes that occur before and after the current continuation position.
 
 At minimum, pagination must not produce undefined ordering or expose malformed records.
-
-If snapshot-consistent pagination is not supported in the MVP, the limitations must be explicit and tested.
 
 ## 9. Administrative Update Tests
 
@@ -388,7 +527,7 @@ Verify independent updates to:
 - Restrictions.
 - Preferences.
 
-For every successful update:
+For every effective successful update:
 
 - The correct project is modified.
 - Unmodified fields remain unchanged.
@@ -396,6 +535,7 @@ For every successful update:
 - `updated_at` is updated consistently.
 - A corresponding domain event is recorded.
 - The returned snapshot reflects the persisted result.
+- `created_at` remains unchanged.
 
 ### 9.2. Invalid updates
 
@@ -421,6 +561,11 @@ Verify explicitly:
 - Preferences follow replacement semantics.
 - Unspecified attributes remain unchanged.
 - A reference update does not accidentally modify unrelated project attributes.
+- Explicitly supplied values equal to existing values are recognized as a no-op.
+- A no-op does not increment the project version.
+- A no-op does not update `updated_at`.
+- A no-op does not publish a state-change event.
+- A no-op returns the existing project snapshot with `SUCCESS`.
 
 ### 9.4. Historical preservation
 
@@ -431,8 +576,29 @@ Verify that administrative updates:
 - Do not erase historical project information.
 - Do not physically delete the previous project record.
 - Do not modify unrelated references.
+- Do not rewrite previously returned operation results.
 
 Where historical versions are retained by the persistence design, verify that previous versions remain available according to that design.
+
+### 9.5. Repository outcome mapping
+
+Test each repository result independently.
+
+| Repository result | Expected service behavior |
+|---|---|
+| `UPDATED` | Return `SUCCESS` with the updated project snapshot. |
+| `UNCHANGED` | Return `SUCCESS` with the existing project snapshot. |
+| `NOT_FOUND` | Return `REJECTED` with `PROJECT_NOT_FOUND`. |
+| `VERSION_MISMATCH` | Return `REJECTED` with `CONCURRENT_MODIFICATION`. |
+
+Verify:
+
+- `UPDATED` corresponds to an effective persisted change.
+- `UNCHANGED` does not create a state-change event.
+- `NOT_FOUND` does not modify state.
+- `VERSION_MISMATCH` does not modify state.
+- A repository exception is not converted into an arbitrary `NOT_FOUND` result.
+- An uncertain commit outcome is not reported as a confirmed failure.
 
 ## 10. Project Reference Tests
 
@@ -446,6 +612,7 @@ Verify:
 - The resulting project snapshot contains the new reference.
 - The corresponding event is recorded.
 - The configuration contents are not duplicated inside ProjectService.
+- An identical reference update is treated as a no-op.
 
 ### 10.2. Git repository references
 
@@ -456,6 +623,7 @@ Verify:
 - Invalid references are rejected.
 - The corresponding project event is recorded.
 - No Git command is executed by ProjectService.
+- An identical reference update does not increment the project version or produce an event.
 
 Git operations must remain the responsibility of GitService.
 
@@ -468,6 +636,7 @@ Verify:
 - The resulting project snapshot is correct.
 - Artifact contents and versions are not duplicated.
 - ProjectService does not invoke artifact storage operations directly.
+- An identical reference update is treated as a no-op.
 
 ### 10.4. Reference isolation
 
@@ -478,6 +647,7 @@ Verify that updating one reference:
 - Does not alter lifecycle state.
 - Does not create or delete the referenced resource.
 - Does not bypass the owning component's validation contract.
+- Does not modify unrelated administrative information.
 
 ### 10.5. Reference removal
 
@@ -489,18 +659,40 @@ Reference removal should remain outside the test suite until an explicit contrac
 
 ## 11. Project Selection Tests
 
-### 11.1. Basic selection
+### 11.1. Initial selection state
+
+Verify that a new installation or initialized selection repository returns:
+
+```python
+ProjectSelectionSnapshot(
+    project_id=None,
+    updated_at=None,
+    version=0
+)
+```
+
+Verify:
+
+- The initial selection is empty.
+- The initial selection version is zero.
+- The initial timestamp is `None`.
+- Repeated retrieval returns the same persisted logical state.
+- Initializing the selection does not create a selected project.
+- Initialization does not publish a `PROJECT_SELECTED` event.
+
+### 11.2. Basic selection
 
 Verify:
 
 - A valid existing project can be selected.
 - The selected project identifier is persisted.
-- The selection version advances correctly.
+- The selection version advances from `0` to `1` on the first effective change.
 - The selection timestamp is updated.
 - A `PROJECT_SELECTED` event is recorded when required.
 - The result returns the correct selection snapshot.
+- Project administrative version remains unchanged.
 
-### 11.2. Selection replacement
+### 11.3. Selection replacement
 
 Verify:
 
@@ -509,18 +701,23 @@ Verify:
 - The previous project remains persisted.
 - Selection does not modify either project's administrative information.
 - Selection does not alter lifecycle phase or operational status.
+- The selection version increases by exactly one.
+- The event identifies the resulting selection.
 
-### 11.3. Selection clearing
+### 11.4. Selection clearing
 
 Verify:
 
 - A request with `project_id=None` clears the selection.
-- The selection version advances correctly.
+- The selection version advances when a non-empty selection is cleared.
 - No project is deleted.
 - Clearing selection does not alter lifecycle state.
-- Repeated clearing requests follow the documented idempotency and concurrency behavior.
+- The selection timestamp records the effective clearing operation.
+- Repeated clearing of an already empty selection is a no-op.
+- A no-op clearing request does not increment the version or update the timestamp.
+- A no-op clearing request does not publish a selection-change event.
 
-### 11.4. Invalid selection
+### 11.5. Invalid selection
 
 Verify:
 
@@ -529,8 +726,21 @@ Verify:
 - A stale selection version does not overwrite a newer selection.
 - A failed selection does not leave multiple projects selected.
 - A selection update cannot create a reference to an unknown project.
+- A nonexistent project request does not clear or otherwise modify the previous selection.
+- The selection version remains unchanged after a rejected request.
 
-### 11.5. Selection and lifecycle independence
+### 11.6. Repeated selection
+
+Verify:
+
+- Selecting the currently selected project returns `SUCCESS`.
+- The existing selection snapshot is returned.
+- The selection version does not change.
+- The selection timestamp does not change.
+- No duplicate `PROJECT_SELECTED` event is published.
+- The operation is distinguishable from a failed selection.
+
+### 11.7. Selection and lifecycle independence
 
 This is a mandatory group of tests.
 
@@ -542,6 +752,8 @@ Verify that:
 - Selecting a completed project does not reactivate it.
 - Selecting a project does not initiate execution.
 - Project operational status is not used as a substitute for selection state.
+- Clearing selection does not pause or cancel a project.
+- Changing selection does not change task, approval or execution state.
 
 ## 12. Optimistic Concurrency Tests
 
@@ -554,6 +766,7 @@ Verify:
 3. The persisted version advances.
 4. A subsequent update using the old version is rejected.
 5. The newer persisted information remains unchanged.
+6. A no-op update using the current version does not increment it.
 
 ### 12.2. Simultaneous updates
 
@@ -561,17 +774,29 @@ Simulate two updates based on the same project version.
 
 Expected behavior:
 
-- At most one conflicting update succeeds.
+- At most one conflicting effective update succeeds.
 - The other update receives a controlled concurrency outcome.
 - No update silently overwrites the other.
 - The final persisted project is internally consistent.
 - Events correspond only to committed updates.
+- A no-op cannot bypass version validation.
+
+The test must establish the concurrency interleaving deterministically.
 
 ### 12.3. Selection concurrency
 
 Verify that two concurrent selection updates using the same selection version cannot both overwrite the selection.
 
 The selection version must be independent of the administrative project version.
+
+Test:
+
+- Two concurrent changes to different projects.
+- Two concurrent requests to clear selection.
+- Concurrent selection and project administrative update.
+- Concurrent selection of a project that becomes unavailable before commit.
+
+Only one conflicting effective selection update may succeed.
 
 ### 12.4. Concurrency under persistence failure
 
@@ -583,6 +808,19 @@ Simulate:
 - A process interruption during commit.
 
 Verify that the repository never exposes a partially updated project as a confirmed successful result.
+
+### 12.5. Repository outcome atomicity
+
+Verify that repository outcomes are determined consistently with the conditional write.
+
+In particular:
+
+- A missing project returns `NOT_FOUND`.
+- An existing project with a stale expected version returns `VERSION_MISMATCH`.
+- A matching version with a different resulting state returns `UPDATED`.
+- A matching version with an identical resulting state returns `UNCHANGED`.
+
+The implementation must not use a non-atomic check followed by a write that can misclassify a concurrent modification.
 
 ## 13. Idempotency Tests
 
@@ -596,6 +834,7 @@ Verify that:
 - The same key with incompatible request content returns `IDEMPOTENCY_CONFLICT`.
 - A different idempotency key represents a different logical operation.
 - An idempotency record remains associated with the correct operation and result.
+- The original operation identifier is preserved when a retry returns the established result.
 
 ### 13.2. Concurrent duplicate requests
 
@@ -607,6 +846,8 @@ Simulate simultaneous creation requests with:
 Verify that only one logical project is created.
 
 Both callers must receive a consistent result or a controlled in-progress/unknown outcome.
+
+No duplicate project or duplicate creation event may be produced.
 
 ### 13.3. Lost response after successful creation
 
@@ -626,6 +867,15 @@ Verify that reuse of an idempotency key with different creation content is rejec
 
 The implementation must compare a stable representation or fingerprint of the logical request rather than relying on object identity.
 
+Test changes to:
+
+- Project name.
+- Description.
+- Objectives.
+- Restrictions.
+- Preferences.
+- Configuration reference.
+
 ### 13.5. Idempotency boundaries
 
 The interface explicitly guarantees creation idempotency.
@@ -633,6 +883,19 @@ The interface explicitly guarantees creation idempotency.
 Tests must not assume that all administrative updates have full request-level idempotency unless that behavior is separately specified.
 
 Updates must nevertheless avoid duplicate or inconsistent event side effects when their persistence outcome is uncertain.
+
+### 13.6. Idempotency transaction consistency
+
+Verify that the project record, idempotency operation record and required outbox record are consistent after:
+
+- Successful commit.
+- Validation failure.
+- Persistence failure.
+- Process interruption.
+- Lost response.
+- Recovery.
+
+A retry must not create a second project because an earlier idempotency record was not visible due to a partial transaction.
 
 ## 14. Event and Transactional Outbox Tests
 
@@ -651,6 +914,14 @@ Proposed event types include:
 
 The final event names must match the canonical platform event catalogue.
 
+Verify that:
+
+- Effective changes publish the appropriate event.
+- No-op operations do not publish state-change events.
+- Rejected operations do not publish success events.
+- Failed operations do not publish success events.
+- Event publication uses the existing EventPublisher and outbox infrastructure.
+
 ### 14.2. Event payload
 
 Verify that applicable event payloads contain:
@@ -667,6 +938,8 @@ Verify that applicable event payloads contain:
 
 Verify that payloads do not expose credentials, secrets or unnecessary project configuration contents.
 
+Selection events must contain enough information to identify the resulting selection state and its version.
+
 ### 14.3. Transactional atomicity
 
 For operations requiring an event:
@@ -675,6 +948,11 @@ For operations requiring an event:
 - If project persistence fails, no corresponding success event may be recorded.
 - If outbox persistence fails, the project update must not be committed independently when atomicity is required.
 - A rollback must leave both project state and outbox state consistent.
+- No-op operations must not produce an unnecessary outbox record.
+
+Creation additionally requires consistency between project, idempotency record and outbox record.
+
+Selection changes require atomic persistence of the selection state and its required event.
 
 ### 14.4. Event delivery failure
 
@@ -686,12 +964,23 @@ Verify:
 - The outbox record remains available for delivery.
 - Recovery uses the existing event infrastructure.
 - The project operation is not reported as failed merely because delivery is pending.
+- The same event is not recreated as a second logical event during recovery.
 
 ### 14.5. Duplicate delivery
 
 Verify that duplicate event delivery does not cause ProjectService to repeat the original project operation.
 
 Event-consumer idempotency itself belongs to the event infrastructure and the consuming component.
+
+### 14.6. Event ordering and versions
+
+Verify that event payloads identify the resulting project or selection version where applicable.
+
+For effective project updates, the resulting version must match the committed project snapshot.
+
+For selection updates, the resulting selection version must match the committed selection snapshot.
+
+No-op operations must not generate artificial version progression in the event history.
 
 ## 15. Repository Contract Tests
 
@@ -706,15 +995,23 @@ Test:
 - List and pagination.
 - Update with the expected version.
 - Stale-version rejection.
+- Missing-project handling.
+- Unchanged-update handling.
 - Consistent version increments.
 - Transaction rollback.
 - Correct handling of missing projects.
+- Preservation of creation timestamp.
+- Modification timestamp behavior.
+
+Every implementation must return the same `RepositoryUpdateStatus` semantics.
 
 ### 15.2. ProjectSelectionRepository
 
 Verify:
 
 - Initial selection state.
+- Initial version zero.
+- Initial timestamp `None`.
 - Selection retrieval.
 - Selection replacement.
 - Selection clearing.
@@ -722,6 +1019,10 @@ Verify:
 - Referential integrity.
 - Atomic persistence.
 - At most one selected project.
+- No-op selection behavior.
+- Correct `NOT_FOUND` behavior.
+- Correct `VERSION_MISMATCH` behavior.
+- Independence from project administrative versions.
 
 ### 15.3. Repository isolation
 
@@ -732,6 +1033,22 @@ Verify that repositories:
 - Do not execute Git operations.
 - Do not manage artifact contents.
 - Do not expose database-specific details through public contracts.
+- Do not publish events independently of the established transaction integration.
+- Do not interpret project names as project identifiers.
+- Do not silently convert missing records into successful updates.
+
+### 15.4. Repository result classification
+
+Test the complete outcome matrix for both repository interfaces.
+
+| Target exists | Expected version matches | Requested state differs | Expected outcome |
+|---|---|---|---|
+| No | N/A | N/A | `NOT_FOUND` |
+| Yes | No | Any | `VERSION_MISMATCH` |
+| Yes | Yes | Yes | `UPDATED` |
+| Yes | Yes | No | `UNCHANGED` |
+
+The repository must resolve the outcome without allowing a concurrent operation to invalidate the classification before the write decision is complete.
 
 ## 16. Persistence Integration Tests
 
@@ -747,6 +1064,8 @@ Verify:
 - Selection survives reopening the database.
 - Timestamps and versions are reconstructed correctly.
 - Optional values remain distinguishable from empty values.
+- Nested preference structures are reconstructed consistently.
+- Initial selection state is correctly initialized.
 
 ### 16.2. Constraints and integrity
 
@@ -758,6 +1077,8 @@ Verify:
 - At most one current project is selected.
 - Concurrent updates respect version constraints.
 - Failed transactions do not leave inconsistent records.
+- Referential integrity is enforced at the transaction boundary.
+- Project and selection versions remain independent.
 
 ### 16.3. Migration compatibility
 
@@ -769,6 +1090,8 @@ When database migrations are introduced, verify:
 - Project identifiers remain unchanged.
 - Selection information remains consistent.
 - Failed migrations do not leave the database in an unusable intermediate state.
+- The initial selection state is established correctly when migrating a database that has no selection record.
+- Existing selection versions are not reset during migration.
 
 ### 16.4. Persistence errors
 
@@ -783,6 +1106,26 @@ Simulate or induce:
 
 Verify controlled error reporting and safe recovery.
 
+### 16.5. Pagination persistence tests
+
+Verify the actual SQLite adapter:
+
+- Orders records deterministically by `project_id`.
+- Encodes and decodes continuation cursors consistently.
+- Rejects malformed cursors.
+- Does not expose database-specific cursor structures.
+- Applies the documented non-snapshot MVP consistency model.
+- Handles records added between page requests without malformed results.
+- Does not depend on project names for ordering.
+
+### 16.6. Referential-integrity race tests
+
+Simulate a project becoming unavailable between the application's preliminary validation and the selection transaction.
+
+Verify that the persistence adapter does not commit a selection referencing a nonexistent project.
+
+The test must validate the atomic persistence guarantee, not merely the earlier application-level existence check.
+
 ## 17. Recovery and Uncertain Outcomes
 
 ### 17.1. Creation recovery
@@ -794,6 +1137,8 @@ Test interruptions at relevant points:
 3. After project persistence but before the response.
 4. After project persistence but before event delivery.
 5. During idempotency-record persistence.
+6. During outbox persistence.
+7. After commit but before the caller receives confirmation.
 
 Verify that recovery can establish whether the project exists and whether the logical creation operation completed.
 
@@ -807,6 +1152,8 @@ Verify that:
 - The service does not blindly repeat the update.
 - The operation can be reconciled.
 - The corresponding event is not duplicated.
+- The project version reflects the committed operation.
+- A no-op is not incorrectly converted into an effective update during reconciliation.
 
 ### 17.3. Selection recovery
 
@@ -818,6 +1165,8 @@ Verify that:
 - The version remains consistent.
 - A previous selection is not accidentally restored over a newer one.
 - No duplicate selected-project records are created.
+- An already committed selection is not applied a second time.
+- A no-op selection does not acquire an artificial new version during recovery.
 
 ### 17.4. Unknown outcomes
 
@@ -828,6 +1177,8 @@ Verify that an `UNKNOWN` result:
 - Is not treated as permission to repeat the operation.
 - Can be reconciled against authoritative persistence and operation records.
 - Produces a controlled recovery requirement when necessary.
+- Does not cause duplicate project or selection state.
+- Does not cause duplicate domain events.
 
 ### 17.5. Recovery boundaries
 
@@ -842,6 +1193,12 @@ It must not independently recover:
 - Artifact operations.
 
 Those remain with their respective components.
+
+### 17.6. Recovery and transaction consistency
+
+Verify that reconciliation considers the authoritative persisted state and the associated operation records.
+
+The service must not infer that an operation failed merely because the original caller did not receive a response.
 
 ## 18. Error Handling Tests
 
@@ -872,6 +1229,9 @@ Additional requirements:
 - Underlying exceptions must not leak through public responses.
 - Correlation identifiers must be preserved.
 - Errors propagated from collaborators must retain their relevant identity and context.
+- `NOT_FOUND` and `VERSION_MISMATCH` must be mapped distinctly.
+- `UNCHANGED` must not be converted into an error.
+- `UNKNOWN` must not be converted into a confirmed failure.
 
 ## 19. Security Tests
 
@@ -896,6 +1256,8 @@ Verify that:
 - Invalid identifiers are rejected.
 - Project information is not exposed through unrelated retrieval operations.
 - Selection does not grant additional permissions.
+- A project identifier cannot be used to access another project's administrative information.
+- Project names are not treated as authorization credentials.
 
 ### 19.3. Sensitive information
 
@@ -906,6 +1268,16 @@ Verify that:
 - Sensitive configuration contents are not logged.
 - Database exceptions and internal paths are not exposed in public errors.
 - Project references do not provide unrestricted filesystem or network access.
+- Nested preference structures do not inadvertently expose secrets.
+
+### 19.4. Request metadata
+
+Verify that:
+
+- Correlation identifiers are validated.
+- Causation identifiers are treated as traceability data, not authorization.
+- Idempotency keys do not grant permission.
+- Reusing an idempotency key across incompatible authorization scopes does not expose another caller's operation result.
 
 ## 20. Observability Tests
 
@@ -929,6 +1301,9 @@ Verify that:
 - Unknown outcomes are explicitly represented.
 - Sensitive information is excluded.
 - Logging failures do not silently corrupt project operations.
+- No-op operations are distinguishable from effective state changes.
+- Selection operations include appropriate selection context.
+- Repository outcome classification can be diagnosed without exposing internal database details.
 
 Tests should use controlled log capture rather than depend on a particular logging backend.
 
@@ -951,6 +1326,14 @@ Automated architecture tests should verify that:
 13. ProjectService depends on abstractions rather than concrete infrastructure.
 
 These tests should focus on dependency direction and forbidden responsibilities, not on internal class names.
+
+Additional boundary checks should verify that:
+
+- ProjectService does not use repository implementation details.
+- ProjectService does not treat project selection as a lifecycle transition.
+- ProjectService does not duplicate the workflow state.
+- ProjectService does not bypass Orchestrator authorization.
+- ProjectService does not directly publish events through an independent delivery mechanism.
 
 ## 22. System and End-to-End Tests
 
@@ -1022,6 +1405,34 @@ Expected result: the original project is returned or reconciled. No duplicate pr
 
 Expected result: project state remains correct and the operation is not repeated.
 
+### Scenario H — Select a nonexistent project
+
+1. Create and select a valid project.
+2. Submit a selection request for a nonexistent project.
+3. Retrieve the current selection.
+4. Verify the selection version.
+
+Expected result: the request is rejected, the previous selection remains unchanged, and no selection event is published.
+
+### Scenario I — Repeat an unchanged selection
+
+1. Create a project.
+2. Select the project.
+3. Record the selection version and timestamp.
+4. Select the same project again.
+5. Retrieve the selection.
+
+Expected result: the second request succeeds as a no-op. Version, timestamp and event history remain unchanged.
+
+### Scenario J — Administrative update with no effective change
+
+1. Retrieve a project.
+2. Submit an update containing values identical to its current information.
+3. Retrieve the project again.
+4. Inspect the event history.
+
+Expected result: the operation succeeds without changing the project version, timestamp or event history.
+
 ## 23. Test Execution Strategy
 
 ### 23.1. Development cycle
@@ -1047,6 +1458,8 @@ The CI pipeline should execute, at minimum:
 
 Concurrency, recovery and broader integration tests should also run automatically where their execution time permits.
 
+Critical tests for repository outcome classification, referential integrity, idempotency and transactional event behavior must not be excluded from the automated validation pipeline.
+
 ### 23.3. Test environment
 
 Tests must not require:
@@ -1058,6 +1471,16 @@ Tests must not require:
 - Real user credentials.
 
 External dependencies should be replaced with controlled test implementations unless the test explicitly targets their integration contract.
+
+### 23.4. Test isolation
+
+Each test must use isolated project and selection state.
+
+Tests must not depend on the execution order of other tests.
+
+Persistence integration tests must use temporary or otherwise isolated databases.
+
+The test environment must clean up resources even when a test fails.
 
 ## 24. Coverage and Quality Criteria
 
@@ -1074,6 +1497,11 @@ The implementation should demonstrate:
 - Coverage of transactional event behavior.
 - Coverage of selection and lifecycle independence.
 - Coverage of architectural restrictions.
+- Coverage of no-op behavior.
+- Coverage of repository outcome classification.
+- Coverage of initial selection state.
+- Coverage of pagination consistency and cursor validation.
+- Coverage of referential-integrity constraints.
 
 Critical invariants must have explicit tests.
 
@@ -1090,3 +1518,14 @@ The following conditions are mandatory for acceptance:
 9. Recovery does not duplicate completed operations.
 10. Historical project information is preserved.
 11. ProjectService does not assume authorization.
+12. Repository outcomes distinguish updated, unchanged, missing and stale-version cases.
+13. No-op operations do not increment versions.
+14. No-op operations do not publish state-change events.
+15. A nonexistent project cannot become the current selection.
+16. The initial selection state is represented consistently.
+17. Pagination follows the documented MVP consistency model.
+18. Referential integrity is enforced atomically by the persistence implementation.
+
+---
+
+**End of document**

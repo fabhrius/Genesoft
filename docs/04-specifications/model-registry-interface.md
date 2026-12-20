@@ -3,7 +3,7 @@
 **Project:** AI-Software-Development-Team  
 **Document:** ModelRegistry Interface  
 **Version:** 0.1  
-**Status:** Proposed  
+**Status:** Approved  
 **Date:** 2026-12-20  
 **Destination:** `docs/04-specifications/model-registry-interface.md`
 

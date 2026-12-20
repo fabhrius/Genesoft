@@ -1,9 +1,9 @@
 # Orchestrator Interface
 
 **Document:** `orchestrator-interface.md`  
-**Version:** 0.1  
-**Date:** 2026-12-09  
-**Status:** Initial interface baseline  
+**Version:** 0.2  
+**Date:** 2026-12-20  
+**Status:** Approved  
 **Destination:** `docs/04-specifications/orchestrator-interface.md`
 
 ---
@@ -16,6 +16,8 @@ The interface is organized by use case. It does not expose internal service meth
 
 The methods and DTO names in this document establish the conceptual contract. Exact Python signatures, serialization formats, and detailed field schemas remain implementation decisions unless explicitly stated.
 
+This version preserves the initial interface structure and operations while aligning approval decisions with the approved ApprovalService contract.
+
 ## 2. Interface principles
 
 1. **Use-case oriented:** public methods represent explicit user or platform actions.
@@ -26,6 +28,8 @@ The methods and DTO names in this document establish the conceptual contract. Ex
 6. **Traceability:** operation results include `correlation_id` where applicable.
 7. **No direct agent access:** users and agents do not bypass the Orchestrator's controls.
 8. **No implicit approval:** a successful request or agent result does not itself approve an artifact or proposal.
+9. **Trusted identity:** identity used for authorization and human decisions comes from the trusted platform execution context, not arbitrary request fields or agent-generated content.
+10. **Service ownership:** the Orchestrator coordinates operations but does not take ownership of the business rules or persistence of the application services it invokes.
 
 ## 3. Command, Query, and Communication organization
 
@@ -90,12 +94,80 @@ Director responses and proposals are not authoritative operations. The Orchestra
 
 | Method | Category | Purpose |
 |---|---|---|
-| `submit_approval_decision(approval_id, decision, comments)` | Command | Submit an `APPROVED` or `REJECTED` decision for a pending approval. |
+| `submit_approval_decision(approval_id, decision, comments)` | Command | Submit a human decision for a pending approval. |
 | `get_pending_approvals(project_id)` | Query | Retrieve approvals awaiting a decision for a project. |
 
-An approval decision is handled by ApprovalService. It must refer to the exact artifact and version associated with the approval request. Approval history is retained.
+#### 4.4.1 Decision values
 
-Approval decisions are distinct from responses to an agent's UserRequest. A Director or another agent cannot approve an artifact on behalf of the user unless an explicitly defined platform policy grants such authority; the MVP design assumes required human approvals are made by the user.
+The `decision` argument must use the decision values defined by ApprovalService:
+
+- `APPROVE`
+- `REJECT`
+- `REQUEST_CHANGES`
+
+These values represent the requested decision, not the resulting approval status.
+
+The mapping is:
+
+| Submitted decision | Resulting ApprovalService status |
+|---|---|
+| `APPROVE` | `APPROVED` |
+| `REJECT` | `REJECTED` |
+| `REQUEST_CHANGES` | `CHANGES_REQUESTED` |
+
+The Orchestrator must preserve this distinction. It must not accept resulting status values as substitutes for decision values.
+
+The Orchestrator does not independently implement this mapping as a separate business rule. ApprovalService remains authoritative for recording the decision and resulting status.
+
+#### 4.4.2 Decision processing
+
+An approval decision is delegated to ApprovalService after the Orchestrator has established that the requester is authorized to make the decision.
+
+The decision must refer to the exact approval request and therefore to the exact artifact and artifact version associated with that request.
+
+ApprovalService validates:
+
+- That the approval exists.
+- That the approval is still pending.
+- That the requested decision is supported.
+- That the approval version is current.
+- That the trusted decision context is valid.
+- That the operation can be recorded consistently.
+
+Only one final decision can be recorded for a given approval request. A new review cycle requires a new approval request.
+
+The operation must preserve the distinction between:
+
+- Authorization to submit a decision.
+- Business validation of the approval state.
+- Persistence of the decision and its resulting status.
+
+The Orchestrator must not report a decision as successfully recorded until the authoritative service confirms the outcome.
+
+#### 4.4.3 Trusted decision identity
+
+The public method does not accept an arbitrary `actor_id` or `decision_maker_id` supplied by the caller.
+
+The identity of the human decision-maker is obtained from the trusted authentication and authorization context propagated through the platform.
+
+The Orchestrator is responsible for authorization. ApprovalService receives the trusted `ApprovalDecisionContext` and records the decision-maker identity.
+
+An agent or Director recommendation is not a human decision and cannot be converted into one by calling this operation.
+
+#### 4.4.4 Decision outcomes
+
+The operation response must distinguish:
+
+- A confirmed decision and its resulting approval status.
+- A rejected request that did not record a decision.
+- A technical failure with a known non-committed outcome.
+- An unknown outcome requiring reconciliation.
+
+A timeout or communication failure must not be interpreted as proof that the decision was not persisted.
+
+Approval history is retained. The Orchestrator does not modify or replace historical decisions.
+
+Approval decisions are distinct from responses to an agent's UserRequest. A Director or another agent cannot approve an artifact on behalf of the user.
 
 ### 4.5 User-request operations
 
@@ -154,6 +226,7 @@ The Project Event Log is append-only from the perspective of normal application 
 | `update_notification_status(notification_id, status)` | Command | Update a notification to a permitted status. |
 
 Supported notification statuses are:
+
 - `UNREAD`
 - `READ`
 - `DISMISSED`
@@ -186,6 +259,7 @@ A Command response communicates one of these high-level outcomes:
 | `COMPLETED` | A synchronous operation completed successfully. |
 
 Operation-specific response DTOs may include:
+
 - Operation-specific identifiers, such as `project_id`, `execution_id`, or `operation_id`.
 - Initial state, where relevant.
 - `correlation_id`.
@@ -196,9 +270,14 @@ Operation-specific response DTOs may include:
 
 A control operation such as pause, resume, or cancel may initially return `ACCEPTED` while the system coordinates the transition. The final state is verified through the corresponding status query.
 
+For `submit_approval_decision`, a response indicating `COMPLETED` must include or identify the confirmed resulting approval status. It must not merely echo the submitted decision and imply that it was persisted.
+
+An unknown outcome must be represented distinctly from a confirmed rejection or failure. The caller must be able to identify that reconciliation is required.
+
 ### 5.2 Query results
 
 Queries return DTOs specific to the requested information. They:
+
 - Do not change business state.
 - Do not initiate workflow actions.
 - Do not produce business side effects.
@@ -211,6 +290,7 @@ A Query response may include pagination or filtering metadata where required by 
 Long-running operations are asynchronous. The initial response confirms acceptance and returns the relevant identifier so the caller can query progress later.
 
 Examples include:
+
 - Project request processing.
 - Project and execution pause/resume/cancellation when coordination takes time.
 - Agent-driven workflow steps.
@@ -236,6 +316,15 @@ The system applies Deny by Default. An absent, invalid, or unverifiable permissi
 
 Authorization is distinct from business validation. For example, permission to request task cancellation does not mean that the task is currently cancellable. TaskService validates the latter.
 
+For approval decisions, authorization must establish that the authenticated human may decide the specified approval in its applicable project and security scope. The human identity used by ApprovalService must be derived from the trusted platform context.
+
+The Orchestrator must not trust:
+
+- An actor identity included in an ordinary request payload.
+- Identity claims generated by an agent or Director.
+- A proposed decision as evidence of authorization.
+- A previous authorization result when the applicable security policy has since been revoked.
+
 Authorization decisions are persistently audited with actor, operation, relevant project/task identifiers, outcome, policy/configuration version, reason, timestamp, and `correlation_id` as applicable.
 
 ## 7. Error model
@@ -257,6 +346,19 @@ The error categories are:
 
 Error codes are stable and documented. Codes may use component-oriented prefixes such as `LLM_*`, `AGENT_*`, `TOOL_*`, `RESOURCE_*`, `PERSISTENCE_*`, and `EXECUTION_*`.
 
+Approval-related failures must preserve the distinctions established by ApprovalService. Examples include:
+
+- Approval not found.
+- Approval is no longer pending.
+- Invalid decision.
+- Missing or invalid trusted decision context.
+- Approval version mismatch.
+- Duplicate operation with incompatible request content.
+- Unknown operation outcome.
+- Dependency unavailable.
+
+The Orchestrator may translate internal errors into stable public error representations, but must not erase distinctions needed by the caller to understand whether a decision was recorded.
+
 The `retryable` flag describes technical recoverability; it is not an instruction to retry automatically. The responsible component determines whether retry is safe and applies configured limits. An uncertain operation must not be retried automatically if doing so could duplicate effects.
 
 User-facing responses must not expose secrets, sensitive context, or unrestricted internal stack traces. Diagnostic details remain available only through appropriately protected operational records.
@@ -269,16 +371,25 @@ Commands and other operations carry a `correlation_id` so related actions, event
 
 A caller-visible response includes `correlation_id` where applicable. The value remains stable across the related workflow.
 
+For approval decisions, the correlation information must connect the public command, authorization decision, ApprovalService operation, persisted decision, and resulting domain event.
+
 ### 8.2 Idempotency
 
 Commands with a material risk of duplicate side effects support an `idempotency_key`.
 
 For `submit_project_request`:
+
 - The key and request result are persisted by ProjectService.
 - Repeating the same key with identical data returns the previously recorded result.
-- Reusing the key with different data is rejected.
+- Reusing the same key with different data is rejected.
 
 Other Commands may adopt idempotency keys according to their side-effect and retry characteristics. The responsible application service owns the key's persistence and enforcement; the Orchestrator coordinates the request.
+
+For approval decisions, the Orchestrator must use the idempotency and operation semantics defined by ApprovalService. It must not introduce a separate approval-decision persistence mechanism.
+
+A repeated decision request must not create a second logical decision. A conflicting decision for an approval that has already received a final decision must be rejected according to ApprovalService's authoritative state and concurrency rules.
+
+If the outcome of a decision operation is unknown, the Orchestrator must coordinate reconciliation rather than blindly submit a new decision.
 
 ## 9. Internal routing and delegation
 
@@ -295,11 +406,24 @@ The public interface is a façade. It does not expose internal service APIs.
 
 The public user-facing Director conversation operation is distinct from internal Director invocations initiated by workflows. Both use AgentManager, but internal workflow invocations do not call the public user-message method.
 
+Approval decisions follow this delegation boundary:
+
+1. The public command handler receives the approval identifier, decision, and comments.
+2. The handler obtains the trusted requester identity and execution context from the platform boundary.
+3. AuthorizationService evaluates whether the actor may decide the approval.
+4. The handler delegates the decision to ApprovalService using its public contract and trusted decision context.
+5. ApprovalService validates the approval state, decision value, concurrency, and operation semantics.
+6. ApprovalService persists the decision and resulting status, history, operation outcome, and event intent according to its transaction boundary.
+7. The handler returns the confirmed result or an explicit failure/unknown outcome.
+
+The Orchestrator must not directly update approval persistence, construct an alternative approval history, or publish duplicate approval events.
+
 ## 10. Operation-specific notes
 
 ### 10.1 Project creation
 
 Project request processing is a recoverable multi-service flow:
+
 1. Validate the request and authorization.
 2. Register the project through ProjectService.
 3. Initialize the workflow through WorkflowCoordinator.
@@ -320,6 +444,22 @@ Project, task, and execution cancellation are separate operations. Each applies 
 
 Artifact queries identify explicit versions. A returned artifact reference does not imply review, approval, or integration. Approval is a separate operation and is bound to the exact artifact version.
 
+### 10.5 Approval decision lifecycle
+
+An approval request has its own lifecycle managed by ApprovalService.
+
+The Orchestrator exposes the decision command but does not own the approval status transition.
+
+The following distinctions must remain explicit:
+
+- `APPROVE`, `REJECT`, and `REQUEST_CHANGES` are submitted decision values.
+- `APPROVED`, `REJECTED`, and `CHANGES_REQUESTED` are resulting ApprovalService statuses.
+- A decision recommendation from an agent is not a submitted human decision.
+- A successful authorization check is not proof that the approval decision was persisted.
+- An accepted asynchronous operation is not proof that a final decision was recorded.
+
+A `REQUEST_CHANGES` decision is a final decision for the current approval request. If the artifact is revised and submitted for another review cycle, the platform creates a new approval request referencing the applicable exact artifact version.
+
 ## 11. Implementation details still open
 
 This version intentionally leaves the following for implementation or later specifications:
@@ -336,10 +476,20 @@ This version intentionally leaves the following for implementation or later spec
 - Exact error-code catalog and user-facing error mapping.
 - Formal schema versions for each operation-specific DTO.
 
+For approval decisions, the public interface is aligned with the existing ApprovalService contract. The exact Python representation and serialization of `ApprovalDecisionContext` remain dependent on the platform's final trusted authentication-context specification. This must not weaken the requirement that the decision-maker identity originates from a trusted platform boundary.
+
 These details must preserve the responsibilities, security rules, and behavioral distinctions defined in this document.
 
 ## 12. Interface summary
 
 The Orchestrator exposes explicit project, execution, Director communication, approval, user-request, task, artifact, event, notification, and emergency-stop operations.
 
-Commands initiate or change state and return operation-specific results. Queries retrieve authorized information without changing state. Long-running work is asynchronous and returns identifiers for subsequent status checks. Authorization applies to both Commands and protected Queries. Application services remain responsible for business rules, while the Orchestrator retains central coordination and traceability.
+Commands initiate or change state and return operation-specific results. Queries retrieve authorized information without changing state. Long-running work is asynchronous and returns identifiers for subsequent status checks.
+
+Authorization applies to both Commands and protected Queries. Application services remain responsible for business rules, while the Orchestrator retains central coordination and traceability.
+
+Approval decisions use the ApprovalService decision values `APPROVE`, `REJECT`, and `REQUEST_CHANGES`, with resulting statuses `APPROVED`, `REJECTED`, and `CHANGES_REQUESTED`. Human decision identity is supplied through trusted platform context. ApprovalService remains authoritative for decision validation, persistence, history, and resulting status.
+
+---
+
+**End of document**

@@ -2,9 +2,9 @@
 
 **Project:** AI-Software-Development-Team  
 **Document:** Orchestrator Test Strategy  
-**Version:** 0.1  
+**Version:** 0.2  
 **Status:** Approved  
-**Date:** 2026-12-20  
+**Date:** 2026-12-21  
 **Destination:** `docs/05-quality/orchestrator-test-strategy.md`
 
 ---
@@ -17,6 +17,8 @@ It translates the responsibilities, architectural invariants and public contract
 
 - `docs/03-architecture/orchestrator-design.md`
 - `docs/04-specifications/orchestrator-interface.md`
+- `docs/03-architecture/platform-lifecycle-manager-design.md`
+- `docs/04-specifications/platform-lifecycle-manager-interface.md`
 
 into verifiable test cases.
 
@@ -26,16 +28,19 @@ The strategy must demonstrate that the Orchestrator:
 - Correctly dispatches Commands and Queries.
 - Enforces centralized authorization and Deny by Default.
 - Preserves the separation between authorization and business validation.
+- Evaluates operational admissibility independently of authorization and business validity.
+- Applies platform lifecycle restrictions communicated by PlatformLifecycleManager.
+- Enforces capability-specific restrictions when the platform operates in DEGRADED mode.
+- Preserves the independence and precedence rules of Emergency Stop.
 - Coordinates application services without duplicating their business rules.
 - Controls agent and Director proposals before any resulting operation.
 - Enforces the approved tool authorization and execution path.
 - Coordinates multi-step project operations safely.
 - Preserves idempotency, concurrency and recovery guarantees.
-- Enforces Emergency Stop restrictions.
 - Maintains correlation, auditability and operational traceability.
 - Does not assume responsibilities belonging to application services or other platform components.
 
-The objective is not merely to verify that requests reach their handlers. Tests must demonstrate that no request, agent proposal, tool invocation or internal workflow can bypass the platform's authorization and coordination boundaries.
+The objective is not merely to verify that requests reach their handlers. Tests must demonstrate that no request, agent proposal, tool invocation or internal workflow can bypass the platform's authorization, operational admission and coordination boundaries.
 
 ## 2. Scope
 
@@ -54,6 +59,13 @@ The test strategy covers:
 - Deny by Default.
 - Protected Query authorization.
 - Trusted execution and human identity context.
+- PlatformAdmissionController behavior.
+- PlatformLifecycleManager admission integration.
+- Lifecycle restriction processing.
+- Readiness assessment processing.
+- Capability-specific operational admission.
+- NOT_READY, READY and DEGRADED admission behavior.
+- Independence between platform lifecycle readiness and Emergency Stop.
 - Project request coordination.
 - Project, execution and task control operations.
 - Director communication.
@@ -62,6 +74,7 @@ The test strategy covers:
 - UserRequest handling.
 - Artifact, event and notification queries.
 - Tool authorization and ToolManager delegation.
+- AuthorizedToolInvocation construction and validation boundaries.
 - AgentManager integration boundaries.
 - WorkflowCoordinator integration boundaries.
 - ExecutionController integration boundaries.
@@ -90,6 +103,9 @@ The following are not responsibilities of Orchestrator and must not be tested as
 - Tool implementation and tool execution internals.
 - Technical process execution and Docker management.
 - Resource reservation and resource accounting.
+- Workspace creation, storage and cleanup.
+- Platform component initialization and recovery internals.
+- Platform lifecycle state persistence.
 - Event Log storage implementation.
 - Transactional Outbox implementation.
 - Human authentication.
@@ -103,23 +119,29 @@ Integration tests may verify the boundaries between these components, but must n
 1. Public behavior must be tested through the Orchestrator interface.
 2. Internal dispatchers and handlers must also have focused unit and component tests.
 3. Tests must distinguish authorization from business validation.
-4. Tests must use controlled and deterministic dependency implementations.
-5. Application-service rules must not be reimplemented in Orchestrator test doubles.
-6. Every denied or invalid request must be checked for unintended side effects.
-7. Protected data must not be accessed before authorization succeeds.
-8. An agent proposal must never be treated as an authoritative command.
-9. Tool execution must never occur before successful Orchestrator authorization.
-10. Approval decisions must use the exact values and semantics defined by ApprovalService.
-11. Unknown operation outcomes must remain distinct from confirmed failures.
-12. A timeout must not be interpreted as proof that an operation did not execute.
-13. Multi-service operations must be tested for partial completion and recovery.
-14. Tests must not assume a global transaction across independent services.
-15. Concurrency tests must assert invariants rather than rely on a particular execution order.
-16. Correlation information must remain consistent across delegated operations.
-17. Errors and logs must not expose secrets or unauthorized information.
-18. Emergency Stop must take precedence over ordinary execution permissions.
-19. Integration tests must use real persistence and event infrastructure where applicable.
-20. Tests must not require a live LLM provider for ordinary automated execution.
+4. Operational admissibility must be tested as a separate condition.
+5. Tests must use controlled and deterministic dependency implementations.
+6. Application-service rules must not be reimplemented in Orchestrator test doubles.
+7. Every denied or invalid request must be checked for unintended side effects.
+8. Protected data must not be accessed before authorization succeeds.
+9. An agent proposal must never be treated as an authoritative command.
+10. Tool execution must never occur before successful Orchestrator authorization and operational admission.
+11. Approval decisions must use the exact values and semantics defined by ApprovalService.
+12. Unknown operation outcomes must remain distinct from confirmed failures.
+13. A timeout must not be interpreted as proof that an operation did not execute.
+14. Multi-service operations must be tested for partial completion and recovery.
+15. Tests must not assume a global transaction across independent services.
+16. Concurrency tests must assert invariants rather than rely on a particular execution order.
+17. Correlation information must remain consistent across delegated operations.
+18. Errors and logs must not expose secrets or unauthorized information.
+19. Emergency Stop must take precedence over ordinary execution permissions and lifecycle readiness.
+20. Platform readiness must not be interpreted as authorization.
+21. A READY assessment must not clear Emergency Stop.
+22. Clearing Emergency Stop must not make an unready platform operational.
+23. DEGRADED operation must be restricted to explicitly available capabilities.
+24. Unknown lifecycle or admission outcomes must preserve the applicable safety restrictions.
+25. Integration tests must use real persistence and event infrastructure where applicable.
+26. Tests must not require a live LLM provider for ordinary automated execution.
 
 ## 4. Test levels
 
@@ -133,12 +155,18 @@ Unit tests cover:
 - Handler selection.
 - Authorization decision handling.
 - Deny by Default behavior.
+- Operational admission decision handling.
+- Lifecycle restriction validation.
+- Readiness assessment interpretation.
+- Capability requirement matching.
+- Emergency Stop precedence.
 - Result construction.
 - Error mapping.
 - Decision-value validation.
 - Trusted context propagation.
 - Correlation propagation.
 - Proposal validation.
+- AuthorizedToolInvocation construction preconditions.
 - Idempotency coordination logic.
 - Emergency Stop preconditions.
 - Command and Query DTO invariants.
@@ -155,15 +183,20 @@ They verify:
 - Query dispatch.
 - Handler coordination.
 - Authorization delegation.
+- Operational admission evaluation.
+- PlatformAdmissionController behavior.
 - Application-service invocation.
 - AgentManager invocation.
 - WorkflowCoordinator invocation.
 - ToolManager delegation.
+- AuthorizedToolInvocation construction.
 - ExecutionController delegation.
 - EmergencyStopController coordination.
 - Result and error handling.
 - Partial completion.
 - Recovery coordination.
+- Lifecycle restriction handling.
+- Capability-specific admission.
 
 ### 4.3 Integration tests
 
@@ -178,12 +211,15 @@ They cover:
 - AgentManager integration.
 - ToolManager integration.
 - ExecutionController integration.
+- PlatformLifecycleManager admission integration.
 - Authorization audit persistence.
+- Lifecycle admission state and restriction propagation.
 - Operation tracking.
 - Idempotency behavior.
 - Optimistic concurrency.
 - Event Log and Transactional Outbox integration.
 - Recovery after restart.
+- Emergency Stop and lifecycle readiness interaction.
 
 ### 4.4 Contract tests
 
@@ -194,10 +230,14 @@ Contract tests verify:
 - Application-service interface compatibility.
 - Trusted context propagation.
 - ToolRequest and ToolResult compatibility.
+- AuthorizedToolInvocation contract compatibility.
 - Approval decision and status semantics.
 - AgentManager invocation contracts.
 - WorkflowCoordinator coordination contracts.
 - ExecutionController control contracts.
+- PlatformAdmissionControlPort compatibility.
+- ReadinessAssessment compatibility.
+- AdmissionControlResult compatibility.
 - PlatformError compatibility.
 - Correlation and causation information preservation.
 
@@ -211,6 +251,10 @@ Concurrency tests cover conflicting operations involving:
 - Concurrent approval decisions.
 - Tool authorization and execution during Emergency Stop activation.
 - Emergency Stop activation during an active execution.
+- Concurrent lifecycle restriction and admission evaluation.
+- A new restrictive readiness assessment during an admission decision.
+- A READY assessment concurrent with Emergency Stop activation.
+- Emergency Stop recovery concurrent with lifecycle degradation.
 - Concurrent Director messages.
 - Query execution while related entities change.
 - Repeated and concurrent command submissions.
@@ -220,6 +264,8 @@ Concurrency tests cover conflicting operations involving:
 System tests verify complete platform flows using controlled agents, deterministic LLM responses and controlled service implementations.
 
 They must demonstrate that the Orchestrator correctly coordinates the platform without taking ownership of the internal behavior of its collaborators.
+
+System tests must include the interaction between authorization, business validation, platform admission and Emergency Stop.
 
 ---
 
@@ -242,6 +288,9 @@ The test environment should provide:
 - A correlation identifier generator.
 - A test event infrastructure.
 - An isolated persistence environment for integration tests.
+- A default lifecycle readiness assessment.
+- A controlled Emergency Stop status.
+- Declared capability requirements for representative operations.
 
 The fixture must support both successful and rejected operations.
 
@@ -302,13 +351,56 @@ Tests must not depend on the behavior of a real LLM to establish Orchestrator co
 ToolManager must record each execution request and allow tests to inspect:
 
 - Whether execution was requested.
-- The exact ToolRequest.
-- The authorization decision preceding execution.
+- The exact authorized invocation received.
+- The associated ToolRequest.
+- The authorization decision preceding invocation construction.
+- The operational admission decision preceding invocation construction.
 - The number of invocations.
 - The returned ToolResult.
 - The behavior under execution failure or unknown outcome.
+- Whether an unauthorized or inadmissible request was rejected before invocation.
 
-The test double must not implement Orchestrator authorization itself.
+The test double must not implement Orchestrator authorization or lifecycle admission itself.
+
+### 5.6 Platform lifecycle and admission test doubles
+
+A controlled PlatformLifecycleManager integration must support:
+
+- Admission restriction requests during startup.
+- Admission restriction requests during recovery.
+- Admission restriction requests during shutdown.
+- Readiness assessment with status NOT_READY.
+- Readiness assessment with status READY.
+- Readiness assessment with status DEGRADED.
+- READY assessment with an active Emergency Stop observation.
+- DEGRADED assessment with explicitly available capabilities.
+- DEGRADED assessment with restricted capabilities.
+- Missing or incomplete capability information.
+- Unresolved recovery requirements.
+- Unknown lifecycle operation outcomes.
+- Repeated restriction requests.
+- Repeated readiness assessments.
+- Conflicting or stale assessments.
+- Dependency unavailability.
+- Lost responses and reconciliation.
+
+The test double must implement the approved `PlatformAdmissionControlPort` contract. It must not modify Orchestrator authorization or Emergency Stop state.
+
+### 5.7 Capability requirements fixture
+
+Controlled operations must declare the capabilities they require.
+
+Representative requirements should include:
+
+- Technical execution requiring Docker and ResourceManager.
+- Git operations requiring GitService and an accessible workspace.
+- Secret-dependent operations requiring SecretManager.
+- Event-dependent operations requiring the guarantees of Event Infrastructure.
+- Operations that do not require any of these capabilities.
+
+The fixture must make it possible to demonstrate that a missing capability blocks dependent operations without unnecessarily blocking unrelated operations.
+
+Capability requirements must come from the applicable operation contract or trusted platform configuration. Tests must not rely on capability requirements invented dynamically by an agent.
 
 ---
 
@@ -374,6 +466,8 @@ Verify:
 - No generic unrestricted command execution method is exposed.
 - No public method bypasses the established authorization path.
 - No public method directly invokes an LLM provider or tool implementation.
+- No general platform startup, recovery or shutdown method is added to the Orchestrator public interface merely to support lifecycle admission.
+- Lifecycle admission remains an internal coordination boundary and does not expose PlatformLifecycleManager's internal state-management API.
 
 ### 6.2 CommandDispatcher
 
@@ -410,13 +504,49 @@ Verify:
 
 - Each handler coordinates only its declared use case.
 - Required authorization occurs before protected operations.
-- The appropriate application service is invoked.
+- Operational admission is evaluated before an affected operation is delegated.
+- The appropriate application service is invoked only after its prerequisites succeed.
 - The correct request and trusted context are propagated.
 - Service results are interpreted without inventing additional business rules.
 - Service errors are mapped without losing important distinctions.
 - A handler does not invoke an unrelated service unnecessarily.
 - A failed prerequisite prevents subsequent dependent calls.
 - Handler execution preserves correlation and causation information.
+- A readiness assessment is not treated as an authorization decision.
+- An authorization decision is not treated as proof of operational availability.
+
+### 6.5 Platform admission control integration
+
+Verify that PlatformLifecycleManager communicates lifecycle restrictions and readiness through the approved `PlatformAdmissionControlPort`.
+
+Test:
+
+- A restriction request during STARTING.
+- A restriction request during RECOVERING.
+- A restriction request during STOPPING.
+- A restriction request with a valid lifecycle operation identifier.
+- A restriction request with an invalid or missing operation identifier.
+- A repeated restriction request.
+- A restriction request whose response is lost.
+- A readiness assessment after successful startup.
+- A readiness assessment after recovery.
+- A readiness assessment after shutdown restrictions have been applied.
+- A readiness assessment with an unknown or invalid status.
+- An assessment with missing capability information.
+- An assessment containing unresolved recovery requirements.
+
+Verify:
+
+- The Orchestrator receives the lifecycle operation identifier and correlation information.
+- Restrictions are applied before affected new work is admitted.
+- Repeated requests do not create inconsistent admission state.
+- A lost response does not cause restrictions to be silently discarded.
+- A stale assessment does not overwrite a newer applicable restriction.
+- Invalid assessments do not result in unrestricted admission.
+- PlatformLifecycleManager remains the owner of lifecycle state and recovery coordination.
+- Orchestrator does not access PlatformLifecycleManager persistence directly.
+- The Orchestrator does not independently execute component recovery.
+- The admission decision remains under Orchestrator authority.
 
 ---
 
@@ -521,6 +651,30 @@ Verify:
 - Audit failures are handled according to the platform's security policy.
 - Audit information does not expose unnecessary sensitive data.
 
+### 7.8 Authorization and operational admission separation
+
+Verify that authorization and operational admission are evaluated independently.
+
+Scenarios:
+
+- An authorized user requests an operation while the platform is NOT_READY.
+- An authorized agent proposes an operation while the platform is NOT_READY.
+- An unauthorized user requests an operation while the platform is READY.
+- An authorized user requests an operation while the platform is DEGRADED and the operation requires an unavailable capability.
+- An authorized user requests an operation while the platform is DEGRADED and the operation requires only available capabilities.
+- An agent proposes an operation that requires a capability not declared as available.
+- An operation is authorized but Emergency Stop is active.
+
+Expected behavior:
+
+- Authorization success does not bypass lifecycle restrictions.
+- Operational availability does not grant permission.
+- An unauthorized operation remains denied even when all capabilities are available.
+- An authorized but operationally inadmissible operation is rejected or held according to the applicable admission contract.
+- Emergency Stop remains an independent restriction.
+- The Orchestrator does not convert an operational admission rejection into an authorization denial.
+- The resulting error preserves the distinction between authorization and operational admission.
+
 ---
 
 ## 8. Project Operation Tests
@@ -543,20 +697,23 @@ Verify the expected sequence:
 
 1. Request validation.
 2. Authorization.
-3. ProjectService project registration.
-4. WorkflowCoordinator workflow initialization.
-5. TaskService initial task registration when required.
-6. Acceptance response construction.
+3. Operational admission evaluation.
+4. ProjectService project registration.
+5. WorkflowCoordinator workflow initialization.
+6. TaskService initial task registration when required.
+7. Acceptance response construction.
 
 Verify:
 
-- ProjectService is invoked only after validation and authorization.
+- ProjectService is invoked only after validation, authorization and admission succeed.
 - WorkflowCoordinator is invoked only after the project has been registered.
 - Initial task registration follows successful workflow initialization where required.
 - The returned `project_id` is the one established by ProjectService.
 - The response includes the relevant `correlation_id`.
 - Acceptance is not represented as project completion.
 - No global transaction is assumed across services.
+- A lifecycle restriction arriving before project creation prevents the operation from being admitted.
+- A lifecycle restriction arriving after a confirmed step does not erase that step or falsely claim rollback.
 
 ### 8.3 Partial completion
 
@@ -579,6 +736,7 @@ Verify:
 - Recovery uses authoritative service information.
 - Safe compensation is used only when explicitly supported.
 - An uncertain outcome remains explicit until reconciled.
+- A new lifecycle restriction prevents unsafe continuation without discarding confirmed progress.
 
 ### 8.4 Project idempotency
 
@@ -598,6 +756,7 @@ Test `pause_project`, `resume_project` and `cancel_project`.
 Verify:
 
 - Authorization is required.
+- Operational admission is evaluated where applicable.
 - The command is delegated to the appropriate coordination path.
 - A business-invalid transition is rejected by the responsible service.
 - A valid asynchronous request returns `ACCEPTED` where appropriate.
@@ -605,6 +764,7 @@ Verify:
 - The Orchestrator does not claim completion merely because a request was accepted.
 - Repeated commands do not cause unsafe duplicate effects.
 - Cancellation does not imply rollback of completed external effects.
+- A lifecycle restriction blocks project resumption when required capabilities are unavailable.
 
 ### 8.6 Project status query
 
@@ -644,6 +804,9 @@ Verify:
 - An unknown technical execution outcome is not converted into a confirmed failure.
 - Query operations do not initiate execution or modify state.
 - Project execution listings respect authorized project scope and filters.
+- New executions are not admitted when lifecycle restrictions prohibit the required capabilities.
+- Existing executions are handled through ExecutionController and the applicable component contracts when new restrictions arise.
+- Orchestrator does not infer that an existing execution has terminated merely because admission has been restricted.
 
 ---
 
@@ -665,6 +828,7 @@ Verify:
 - A failed LLM invocation is not represented as a successful Director response.
 - Conversation retrieval is a read-only operation.
 - Protected conversation data is not exposed to unauthorized callers.
+- An inadmissible operation is not initiated merely because the Director can still be invoked for an allowed purpose.
 
 ### 10.2 Internal Director invocation
 
@@ -676,6 +840,7 @@ Verify:
 - Their initiating workflow or operation is traceable.
 - They do not bypass authorization.
 - They do not acquire additional permissions merely because they are internal.
+- Any proposed follow-up operation is independently checked for operational admission.
 
 ### 10.3 Proposal validation
 
@@ -695,10 +860,13 @@ Test proposals that:
 - Attempt to activate or deactivate Emergency Stop.
 - Contain malformed or incomplete parameters.
 - Propose an operation that is no longer valid because state changed.
+- Require a capability currently unavailable in DEGRADED mode.
+- Propose work while the platform is NOT_READY.
+- Propose work while Emergency Stop is active.
 
 Expected behavior:
 
-- Valid proposals are still subject to authorization and service validation.
+- Valid proposals are still subject to authorization, operational admission and service validation.
 - Invalid proposals are rejected or discarded according to the applicable policy.
 - Contradictory information does not silently produce an executable operation.
 - No service is invoked for a rejected proposal.
@@ -879,6 +1047,8 @@ Verify:
 - Unknown retry outcomes are reconciled before repeating a potentially duplicative operation.
 - Query operations do not modify task state.
 - Task queries respect project scope and authorization.
+- Task activation or retry does not bypass lifecycle admission for the required execution capabilities.
+- A task that is logically READY is not assumed to be technically executable when the platform is not operationally ready.
 
 ### 13.1 Task-service boundary tests
 
@@ -950,24 +1120,34 @@ Verify:
 
 Verify the complete sequence:
 
-1. AgentManager supplies a structurally valid ToolRequest.
-2. Orchestrator evaluates authorization.
-3. ToolManager receives the authorized individual request.
-4. ToolManager executes the tool.
-5. ToolResult is returned through the established path.
+1. AgentManager supplies a ToolRequest.
+2. AgentManager validates the ToolRequest structure, registered tool identity, contract version and applicable request constraints.
+3. Orchestrator evaluates authorization for the requested tool operation.
+4. Orchestrator evaluates operational admission, including lifecycle restrictions and Emergency Stop.
+5. Trusted platform code constructs an `AuthorizedToolInvocation` from the validated request, trusted execution context and successful authorization/admission decisions.
+6. ToolManager receives the AuthorizedToolInvocation.
+7. ToolManager validates the applicable tool contract and executes the individual authorized invocation.
+8. ToolManager returns a normalized ToolResult.
+9. AgentManager receives the result through the established path.
 
 Verify:
 
-- Tool execution does not occur before authorization.
+- Tool execution does not occur before successful authorization.
+- Tool execution does not occur before operational admission.
 - The exact `tool_call_id`, tool name, arguments and contract version are preserved.
 - The correct agent and execution context are considered.
 - Project, task and target-resource scope are checked.
 - Global policies are enforced.
-- ToolManager receives only authorized requests.
+- Emergency Stop is evaluated independently of ordinary permissions and lifecycle readiness.
+- Trusted platform code, not an agent or caller, constructs AuthorizedToolInvocation.
+- An authorization decision identifier is used for traceability and is not treated as a permission capability.
+- ToolManager receives only AuthorizedToolInvocation instances created through the trusted platform path.
 - ToolManager remains responsible for locating and executing the tool.
-- AgentManager cannot bypass Orchestrator authorization.
+- ToolManager performs its own contract validation as defense in depth.
+- ToolManager does not make central authorization decisions.
+- AgentManager cannot bypass Orchestrator authorization or operational admission.
 
-### 15.2 Unauthorized tool requests
+### 15.2 Unauthorized or inadmissible tool requests
 
 Test:
 
@@ -979,12 +1159,19 @@ Test:
 - Tool permitted for a different resource but not the requested target.
 - Tool category prohibited by global policy.
 - Emergency Stop active.
+- Platform NOT_READY.
+- Platform DEGRADED with the required capability unavailable.
+- Lifecycle restriction request received before invocation construction.
 - Authorization dependency unavailable.
+- Admission information unavailable or unverifiable.
 - Invalid or unverifiable execution context.
+- Forged or caller-supplied AuthorizedToolInvocation.
+- Reuse of an earlier authorization decision after a relevant revocation.
 
 Expected behavior:
 
-- The request is denied.
+- The request is denied or held according to the applicable contract.
+- AuthorizedToolInvocation is not constructed for an unauthorized or inadmissible request.
 - ToolManager is not invoked.
 - No tool side effect occurs.
 - The rejection is traceable.
@@ -1002,6 +1189,7 @@ Verify:
 - Historical ToolResult data is not rewritten when an asynchronous operation progresses.
 - Correlation and causation information remain available.
 - The Orchestrator does not execute the tool itself.
+- ToolManager contract-validation failures remain distinguishable from authorization and admission rejections.
 
 ### 15.4 Tool authorization and policy changes
 
@@ -1009,9 +1197,27 @@ Verify:
 
 - A current security revocation prevents a not-yet-authorized execution.
 - Emergency Stop takes precedence over ordinary tool permissions.
+- Lifecycle restrictions take effect before new affected invocations are admitted.
 - A tool request cannot use an earlier authorization result after a relevant revocation.
+- A tool request cannot use an earlier admission result after a relevant lifecycle restriction.
 - Additional tool-level security checks do not replace central authorization.
 - Tool-level validation failures remain distinguishable from Orchestrator authorization failures.
+
+### 15.5 AuthorizedToolInvocation integrity
+
+Verify:
+
+- The invocation is constructed only after all required checks succeed.
+- Its ToolRequest reference corresponds to the validated request.
+- Its agent and execution context come from trusted platform context.
+- Its authorization decision reference corresponds to the actual authorization evaluation.
+- Its admission evaluation corresponds to the current applicable restrictions.
+- The invocation cannot be constructed by an agent.
+- The invocation cannot be forged by modifying ordinary request DTOs.
+- A caller-supplied authorization decision identifier does not create an authorized invocation.
+- A stale invocation cannot be reused after an applicable security revocation or lifecycle restriction.
+- ToolManager rejects an invocation that does not satisfy its trusted contract.
+- No public API exposes a general-purpose way to construct or submit arbitrary AuthorizedToolInvocation instances.
 
 ---
 
@@ -1031,6 +1237,8 @@ Verify:
 - Unknown outcomes are not converted into successful workflow completion.
 - Workflow recovery does not bypass current authorization or Emergency Stop.
 - Events trigger the established coordination path rather than directly invoking the Director.
+- Workflow actions requiring unavailable capabilities are not admitted.
+- Logical workflow progression is not confused with operational availability.
 
 ### 16.2 AgentManager integration
 
@@ -1045,6 +1253,8 @@ Verify:
 - Agent invocation failure does not produce a fabricated AgentResult.
 - AgentManager does not directly execute tools.
 - AgentManager cannot grant itself additional permissions.
+- AgentManager cannot construct an AuthorizedToolInvocation.
+- A successful agent invocation does not imply permission to continue with a proposed operation when operational admission is restricted.
 
 ### 16.3 Separation of responsibilities
 
@@ -1057,6 +1267,9 @@ Verify that:
 - ExecutionController remains responsible for technical execution.
 - ToolManager remains responsible for tool execution.
 - ContextBuilder remains responsible for context construction.
+- PlatformLifecycleManager remains responsible for platform lifecycle coordination and readiness assessment.
+- PlatformAdmissionController remains an Orchestrator-side admission collaborator.
+- Neither PlatformLifecycleManager nor PlatformAdmissionController becomes an alternative authorization authority.
 
 ---
 
@@ -1093,16 +1306,22 @@ Simulate Emergency Stop activation while:
 - A task retry is being coordinated.
 - A project or execution is being resumed.
 - An approval decision is being submitted.
+- A lifecycle readiness assessment is being received.
+- PlatformLifecycleManager is reporting READY.
+- PlatformLifecycleManager is reporting DEGRADED.
 
 Verify:
 
 - No new prohibited execution begins after the stop condition becomes effective.
 - Active work is controlled through the responsible components.
 - The stop condition takes precedence over ordinary permissions.
+- The stop condition takes precedence over READY.
 - Completed operations remain recorded.
 - Unknown outcomes remain explicit.
 - No operation is falsely reported as cancelled merely because cancellation was requested.
 - Recovery does not automatically resume prohibited work.
+- A concurrent READY assessment does not clear or weaken Emergency Stop.
+- A concurrent DEGRADED assessment does not replace Emergency Stop with a weaker restriction.
 
 ### 17.3 Resumption
 
@@ -1120,6 +1339,9 @@ Verify:
 - A successful resumption does not automatically repeat previously uncertain operations.
 - The global stop condition is not cleared before the required checks succeed.
 - The resumption operation is audited and traceable.
+- Successful Emergency Stop recovery does not bypass current platform lifecycle restrictions.
+- A platform that remains NOT_READY does not admit ordinary work after Emergency Stop is cleared.
+- A platform that remains DEGRADED admits only operations whose required capabilities are available.
 
 ### 17.4 Emergency Stop failure scenarios
 
@@ -1143,6 +1365,32 @@ Verify:
 - Resumption requires explicit confirmation and safety checks.
 - Operational history remains available.
 
+### 17.5 Emergency Stop and lifecycle independence
+
+Verify the independence of the two conditions through the following combinations:
+
+| Platform lifecycle readiness | Emergency Stop | Expected admission behavior |
+|---|---|---|
+| NOT_READY | Inactive | Ordinary work is not admitted. |
+| NOT_READY | Active | Ordinary work is not admitted; Emergency Stop remains active. |
+| READY | Inactive | Operations may be considered subject to authorization and operation-specific checks. |
+| READY | Active | Emergency Stop blocks prohibited work. |
+| DEGRADED | Inactive | Only operations requiring explicitly available capabilities may be admitted. |
+| DEGRADED | Active | Emergency Stop blocks prohibited work regardless of available capabilities. |
+
+Verify:
+
+- A transition to READY never clears Emergency Stop.
+- A transition to DEGRADED never clears Emergency Stop.
+- A transition to NOT_READY does not clear Emergency Stop.
+- Clearing Emergency Stop does not change platform lifecycle readiness.
+- Emergency Stop activation and recovery do not modify PlatformLifecycleManager's lifecycle state.
+- PlatformLifecycleManager cannot activate, deactivate or clear Emergency Stop.
+- PlatformAdmissionController cannot activate, deactivate or clear Emergency Stop.
+- Both restrictions must independently permit an operation before it may proceed.
+- The effective admission decision is the intersection of applicable lifecycle restrictions, Emergency Stop restrictions and operation-specific requirements.
+- No one condition may grant permission to override another.
+
 ---
 
 ## 18. Idempotency, Concurrency and Operation Integrity Tests
@@ -1158,6 +1406,8 @@ Verify:
 - Concurrent duplicate requests do not create duplicate logical operations.
 - Repeated approval decisions follow ApprovalService semantics.
 - Project creation follows ProjectService semantics.
+- Lifecycle restriction requests are processed idempotently where their contract requires it.
+- Repeated readiness assessments do not create inconsistent admission state.
 - Unknown outcomes are reconciled before a potentially duplicative retry.
 
 ### 18.2 Optimistic concurrency
@@ -1170,6 +1420,7 @@ Verify:
 - A new attempt requires appropriate retrieval and revalidation.
 - Concurrent commands do not produce contradictory confirmed results.
 - The owning service remains responsible for checking and committing entity versions.
+- Concurrent lifecycle restriction and readiness updates do not allow a stale permissive assessment to override a newer restrictive condition.
 
 ### 18.3 Command ordering and dependencies
 
@@ -1181,6 +1432,10 @@ Verify:
 - Concurrent commands are handled according to the relevant service contract.
 - The Orchestrator does not assume a global transaction across services.
 - Partial completion is represented explicitly.
+- A lifecycle restriction is applied before new affected work is admitted.
+- A capability-dependent operation is not dispatched before its admission evaluation completes.
+- A readiness update cannot retroactively authorize an operation that was previously rejected.
+- Emergency Stop remains effective throughout concurrent admission updates.
 
 ### 18.4 Result integrity
 
@@ -1194,6 +1449,10 @@ Verify that the Orchestrator distinguishes:
 - Task activation from technical execution.
 - Tool request authorization from tool execution success.
 - Approval decision submission from confirmed approval status.
+- Authorization approval from operational admission.
+- Lifecycle readiness from permission to execute.
+- Emergency Stop recovery from platform readiness recovery.
+- DEGRADED platform status from unrestricted availability.
 
 ---
 
@@ -1213,7 +1472,10 @@ Verify:
 - Recovery preserves the original correlation information.
 - Recovery respects current authorization.
 - Recovery respects Emergency Stop.
+- Recovery respects lifecycle admission restrictions.
 - Recovery does not invent missing service results.
+- A lifecycle readiness assessment does not independently resume workflows, tasks or executions.
+- A new readiness assessment triggers admission reevaluation but does not authorize previously blocked operations by itself.
 
 ### 19.2 Interruption scenarios
 
@@ -1229,12 +1491,19 @@ Simulate interruption:
 8. Between two steps of project request coordination.
 9. After an agent invocation starts.
 10. After an agent returns a proposal but before validation.
-11. After tool authorization but before ToolManager invocation.
-12. After ToolManager executes a tool but before its result reaches AgentManager.
-13. During Emergency Stop activation.
-14. During Emergency Stop resumption.
-15. After approval decision persistence but before response delivery.
-16. During event publication or notification coordination.
+11. After tool request validation but before authorization.
+12. After tool authorization but before operational admission.
+13. After admission succeeds but before AuthorizedToolInvocation construction.
+14. After AuthorizedToolInvocation construction but before ToolManager invocation.
+15. After ToolManager executes a tool but before its result reaches AgentManager.
+16. During Emergency Stop activation.
+17. During Emergency Stop resumption.
+18. During lifecycle restriction processing.
+19. After a readiness assessment is received but before admission state is updated.
+20. During a transition from READY to DEGRADED.
+21. During a transition from READY to NOT_READY.
+22. After approval decision persistence but before response delivery.
+23. During event publication or notification coordination.
 
 For each scenario verify:
 
@@ -1243,8 +1512,11 @@ For each scenario verify:
 - Recovery consults the responsible component.
 - Duplicate logical operations are avoided.
 - Authorization is not bypassed during recovery.
+- Operational admission is reevaluated where necessary.
 - Emergency Stop remains effective.
+- Lifecycle restrictions remain effective until safely updated.
 - Correlation and causation information are preserved.
+- An uncertain AuthorizedToolInvocation is not blindly reused.
 
 ### 19.3 Dependency failures
 
@@ -1259,6 +1531,9 @@ Verify safe handling when:
 - ToolManager is unavailable.
 - ExecutionController is unavailable.
 - EmergencyStopController is unavailable.
+- PlatformLifecycleManager is unavailable.
+- PlatformAdmissionController cannot process a restriction.
+- PlatformAdmissionController cannot process a readiness assessment.
 - Event infrastructure is unavailable.
 
 Expected behavior:
@@ -1268,6 +1543,25 @@ Expected behavior:
 - It does not bypass the unavailable dependency through direct persistence access.
 - It preserves enough information for diagnosis and recovery.
 - It avoids automatic retries that could duplicate side effects.
+- An unavailable or unverifiable admission dependency does not result in unrestricted admission.
+- Emergency Stop restrictions are not relaxed because lifecycle information is unavailable.
+- PlatformLifecycleManager remains responsible for lifecycle recovery.
+
+### 19.4 Lifecycle admission recovery
+
+Verify:
+
+- A restriction applied before process interruption remains effective after restart.
+- An incomplete restriction request is reconciled before affected work is admitted.
+- An incomplete readiness update does not result in optimistic admission.
+- A stale READY assessment is not used when a newer restrictive assessment is known.
+- A platform with unknown lifecycle status is treated conservatively.
+- An unresolved recovery requirement continues to restrict its affected capabilities.
+- A confirmed readiness update is applied without duplicating lifecycle state persistence.
+- Orchestrator admission recovery does not independently perform component recovery.
+- PlatformLifecycleManager remains authoritative for lifecycle state and readiness evaluation.
+- Recovery from lifecycle uncertainty does not clear Emergency Stop.
+- Recovery does not automatically resume previously interrupted operations.
 
 ---
 
@@ -1280,6 +1574,10 @@ Verify correct distinction between:
 - Request validation error.
 - Authorization rejection.
 - Business rejection.
+- Operational admission rejection.
+- Lifecycle restriction.
+- Capability unavailable.
+- Emergency Stop restriction.
 - Missing resource.
 - Version conflict.
 - Dependency unavailable.
@@ -1301,6 +1599,9 @@ Verify:
 - `details` contains only permitted diagnostic information.
 - Service errors are not converted into unrelated error categories.
 - Unknown outcomes remain distinguishable from confirmed failures.
+- Operational admission errors are not reported as authorization failures.
+- Capability restrictions identify the relevant capability when permitted.
+- Emergency Stop restrictions remain distinguishable from lifecycle restrictions.
 
 ### 20.3 Information disclosure
 
@@ -1317,6 +1618,8 @@ Verify that public errors and logs do not expose:
 - Unauthorized project or task information.
 - Confidential approval comments.
 - Internal policy data not intended for the caller.
+- Sensitive lifecycle diagnostics.
+- Internal capability or infrastructure details not intended for the caller.
 
 Verify that detailed diagnostics remain available only through appropriately protected operational interfaces.
 
@@ -1337,6 +1640,11 @@ Verify that relevant operations preserve:
 - Approval identifier where applicable.
 - Agent invocation reference where applicable.
 - Authorization decision and reason.
+- Operational admission decision and reason.
+- Lifecycle operation identifier where applicable.
+- Readiness assessment reference or version where applicable.
+- Relevant capability restrictions.
+- Emergency Stop evaluation result.
 - Relevant policy/configuration version.
 - Result status.
 - Error code.
@@ -1347,12 +1655,16 @@ Required scenarios:
 - A user command can be traced through dispatch and service delegation.
 - A project request can be traced across all coordination steps.
 - A Director proposal can be traced to its evaluation and resulting decision.
-- An agent tool request can be traced to authorization and ToolManager execution.
+- An agent tool request can be traced through validation, authorization, operational admission, AuthorizedToolInvocation construction and ToolManager execution.
 - An approval decision can be traced to trusted identity, authorization, ApprovalService operation and resulting event.
 - An Emergency Stop can be traced to affected executions and recovery actions.
+- A lifecycle restriction can be traced from PlatformLifecycleManager to PlatformAdmissionController and the resulting admission decision.
+- A readiness assessment can be traced to its source lifecycle operation and resulting capability restrictions.
 - An unknown outcome can be traced to its original request and reconciliation.
 - Duplicate requests can be identified.
 - Authorization decisions remain distinguishable from business events.
+- Lifecycle readiness assessments remain distinguishable from authorization decisions.
+- Emergency Stop state changes remain distinguishable from lifecycle state changes.
 
 Verify that:
 
@@ -1361,6 +1673,7 @@ Verify that:
 - Existing Event Log and Transactional Outbox infrastructure are reused.
 - Event publication failure does not cause duplicate logical business operations.
 - Event payloads are not interpreted as executable instructions.
+- No secret values or protected authorization material are included in lifecycle admission diagnostics or trace records.
 
 ---
 
@@ -1400,6 +1713,21 @@ Verify the following prohibited behaviors.
 | OR-SEC-028 | A Command acceptance is reported as completed work | Acceptance and completion remain distinct |
 | OR-SEC-029 | An event payload is treated as an executable instruction | Event is treated as data |
 | OR-SEC-030 | Orchestrator creates a competing event history | Existing Event Log infrastructure is reused |
+| OR-SEC-031 | An authorized operation bypasses lifecycle admission | Operation is not admitted |
+| OR-SEC-032 | Lifecycle readiness grants authorization | Authorization remains independently required |
+| OR-SEC-033 | A NOT_READY platform admits ordinary work | Ordinary work is blocked |
+| OR-SEC-034 | DEGRADED is interpreted as unrestricted availability | Only explicitly available capabilities may be used |
+| OR-SEC-035 | A stale READY assessment overrides a newer restriction | Current restrictive condition remains effective |
+| OR-SEC-036 | PlatformLifecycleManager directly modifies Orchestrator authorization | Authorization remains under Orchestrator authority |
+| OR-SEC-037 | PlatformLifecycleManager directly clears Emergency Stop | Emergency Stop remains owned by Orchestrator |
+| OR-SEC-038 | READY clears Emergency Stop | Emergency Stop remains independently active |
+| OR-SEC-039 | Clearing Emergency Stop makes a NOT_READY platform operational | Lifecycle restrictions remain effective |
+| OR-SEC-040 | PlatformAdmissionController performs component recovery | Recovery remains with PlatformLifecycleManager and components |
+| OR-SEC-041 | An agent constructs or forges AuthorizedToolInvocation | Trusted platform construction is required |
+| OR-SEC-042 | ToolManager executes a ToolRequest without AuthorizedToolInvocation | Trusted invocation boundary is enforced |
+| OR-SEC-043 | An authorization decision identifier is treated as a permission capability | Authorization is evaluated through the approved path |
+| OR-SEC-044 | A lifecycle restriction is bypassed using a previously created invocation | Current applicable restrictions are enforced |
+| OR-SEC-045 | Emergency Stop is bypassed by a READY or DEGRADED assessment | Emergency Stop remains independently effective |
 
 Architectural tests should use static dependency checks, import-boundary checks and controlled runtime tests where appropriate.
 
@@ -1443,7 +1771,7 @@ System tests verify complete platform flows using deterministic agents and contr
 | OR-ST-028 | Request artifact content without an explicit version | Request is rejected |
 | OR-ST-029 | Retrieve project events | Authorized event history is returned without modification |
 | OR-ST-030 | Update notification status | Permitted notification status is recorded |
-| OR-ST-031 | Execute an authorized tool request | ToolManager executes after Orchestrator authorization |
+| OR-ST-031 | Execute an authorized tool request | ToolManager executes after Orchestrator authorization and admission |
 | OR-ST-032 | Execute an unauthorized tool request | ToolManager is not invoked |
 | OR-ST-033 | Tool execution returns UNKNOWN | Outcome remains uncertain and is reconciled |
 | OR-ST-034 | Activate Emergency Stop during active work | New prohibited activity is blocked and active work is controlled |
@@ -1457,6 +1785,22 @@ System tests verify complete platform flows using deterministic agents and contr
 | OR-ST-042 | Revoke permission during an active coordination | Current security restriction is respected |
 | OR-ST-043 | Fail an application service after a preceding service succeeds | Partial completion remains traceable |
 | OR-ST-044 | Lose a response after a tool or service operation completes | Unknown outcome is reconciled before retry |
+| OR-ST-045 | Submit an authorized project request while platform is NOT_READY | No project operation is admitted |
+| OR-ST-046 | Submit an unauthorized request while platform is READY | Authorization rejection is preserved |
+| OR-ST-047 | Submit an operation requiring Docker while platform is DEGRADED and Docker is unavailable | Operation is not admitted |
+| OR-ST-048 | Submit a Git-dependent operation while GitService is unavailable | Git-dependent operation is not admitted |
+| OR-ST-049 | Submit a secret-dependent operation while SecretManager is unavailable | Secret-dependent operation is not admitted |
+| OR-ST-050 | Submit an event-dependent operation while Event Infrastructure is unavailable | Applicable event-dependent operation is restricted |
+| OR-ST-051 | Submit an operation requiring only available capabilities while platform is DEGRADED | Operation may proceed subject to authorization and other restrictions |
+| OR-ST-052 | Receive a READY assessment while Emergency Stop is active | Emergency Stop continues blocking prohibited work |
+| OR-ST-053 | Clear Emergency Stop while platform remains NOT_READY | Ordinary work remains blocked |
+| OR-ST-054 | Clear Emergency Stop while platform remains DEGRADED | Only operations requiring available capabilities may be admitted |
+| OR-ST-055 | Receive a lifecycle restriction during project coordination | New affected work is blocked and confirmed progress is preserved |
+| OR-ST-056 | Receive a lifecycle restriction before tool invocation construction | AuthorizedToolInvocation is not constructed for the inadmissible request |
+| OR-ST-057 | Attempt to submit a forged AuthorizedToolInvocation | ToolManager rejects the untrusted invocation |
+| OR-ST-058 | Receive a stale READY assessment after a newer restrictive assessment | Newer restriction remains effective |
+| OR-ST-059 | Restart with an unresolved lifecycle restriction | Affected work remains blocked until reconciliation |
+| OR-ST-060 | Activate Emergency Stop concurrently with a readiness update | Emergency Stop remains independently effective |
 
 System tests must verify complete flows without asserting that Orchestrator owns the internal behavior of other components.
 
@@ -1474,6 +1818,10 @@ Executed frequently during development:
 - Request validation.
 - Authorization decisions.
 - Deny by Default.
+- Operational admission decision handling.
+- Lifecycle restriction interpretation.
+- Capability requirement matching.
+- Emergency Stop precedence.
 - Error mapping.
 - Result construction.
 - Proposal validation.
@@ -1481,6 +1829,7 @@ Executed frequently during development:
 - Trusted context propagation.
 - Correlation propagation.
 - Basic Emergency Stop restrictions.
+- AuthorizedToolInvocation construction preconditions.
 - Architectural dependency checks.
 
 These tests must not require Docker, external services or a live LLM.
@@ -1493,14 +1842,20 @@ Executed during component development and before integration:
 - Command and Query handlers.
 - Application-service delegation.
 - AuthorizationService integration through controlled dependencies.
+- PlatformAdmissionController behavior.
+- Lifecycle restriction processing.
+- Readiness assessment processing.
+- Capability-specific admission.
 - Director communication through AgentManager fakes.
 - Proposal validation.
 - Tool authorization and delegation.
+- AuthorizedToolInvocation construction.
 - Approval decision delegation.
 - Project request coordination.
 - Partial completion.
 - Recovery coordination.
 - Emergency Stop coordination.
+- Emergency Stop and lifecycle independence.
 - Error and result handling.
 
 ### 24.3 Integration test suite
@@ -1514,11 +1869,14 @@ Executed when integrating persistence and application services:
 - AgentManager integration.
 - ToolManager integration.
 - ExecutionController integration.
+- PlatformLifecycleManager admission integration.
 - Authorization audit persistence.
 - Idempotency and optimistic concurrency.
 - Event Log and Transactional Outbox integration.
 - Operation recovery and reconciliation.
+- Lifecycle restriction persistence and recovery.
 - Emergency Stop persistence and startup behavior.
+- Readiness and capability-specific admission behavior.
 
 ### 24.4 System and resilience suite
 
@@ -1531,14 +1889,21 @@ Executed before accepting a release candidate:
 - Task operations.
 - UserRequest operations.
 - Tool authorization and execution.
+- AuthorizedToolInvocation integrity.
+- Platform admission and capability restrictions.
+- NOT_READY, READY and DEGRADED behavior.
 - Emergency Stop.
+- Emergency Stop and lifecycle independence.
 - Concurrent commands.
+- Concurrent lifecycle updates.
 - Duplicate requests.
 - Partial completion.
 - Unknown outcomes.
 - Restart and recovery.
 - Security revocation.
 - Cross-project access attempts.
+- Lifecycle restriction during active coordination.
+- Tool invocation during lifecycle restriction changes.
 
 ### 24.5 Regression suite
 
@@ -1548,12 +1913,16 @@ The regression suite must preserve previously accepted:
 
 - Public interface behavior.
 - Authorization boundaries.
+- Operational admission boundaries.
 - Application-service ownership.
 - Agent and tool execution boundaries.
+- AuthorizedToolInvocation integrity.
 - Approval decision semantics.
 - Idempotency.
 - Recovery.
 - Emergency Stop behavior.
+- Emergency Stop and lifecycle independence.
+- Capability-specific DEGRADED behavior.
 - Error confidentiality.
 - Traceability.
 
@@ -1571,38 +1940,48 @@ Orchestrator is considered ready for MVP acceptance when:
 4. Deny by Default is consistently enforced.
 5. Protected data is never accessed before authorization succeeds.
 6. Authorization and business validation remain separate.
-7. Trusted actor identity cannot be replaced by arbitrary request data.
-8. Application-service business rules are not duplicated.
-9. Project request coordination preserves partial completion and recovery information.
-10. Project idempotency follows ProjectService semantics.
-11. Director proposals cannot bypass validation or authorization.
-12. Agent invocations remain under AgentManager.
-13. Tool execution occurs only after successful Orchestrator authorization.
-14. ToolManager remains responsible for tool execution.
-15. Approval decisions support `APPROVE`, `REJECT` and `REQUEST_CHANGES`.
-16. Approval decision values are not confused with resulting approval statuses.
-17. Human decision identity originates from trusted platform context.
-18. ApprovalService remains authoritative for approval state and history.
-19. Concurrent approval decisions cannot silently overwrite each other.
-20. Unknown approval outcomes are reconciled before retry.
-21. UserRequests remain distinct from formal approvals.
-22. Task operations delegate business validation to TaskService.
-23. Task retry respects active and uncertain execution conditions.
-24. Artifact queries use explicit versions.
-25. Query operations do not modify business state.
-26. Event and notification operations respect their ownership boundaries.
-27. Emergency Stop blocks prohibited new activity.
-28. Emergency Stop takes precedence over ordinary permissions.
-29. Resumption requires explicit user confirmation and successful safety checks.
-30. Recovery does not bypass current authorization or Emergency Stop.
-31. Unknown outcomes remain distinct from confirmed failures.
-32. Duplicate requests do not create duplicate logical effects.
-33. Correlation and causation information is preserved across delegated operations.
-34. Authorization decisions remain auditable.
-35. Public errors and logs do not expose secrets or unauthorized information.
-36. Integration tests demonstrate compatibility with approved dependent service contracts.
-37. System tests demonstrate correct coordination across the platform.
-38. Architectural boundary tests demonstrate that Orchestrator does not assume responsibilities belonging to other components.
+7. Operational admission is evaluated independently of authorization and business validity.
+8. Trusted actor identity cannot be replaced by arbitrary request data.
+9. Application-service business rules are not duplicated.
+10. Project request coordination preserves partial completion and recovery information.
+11. Project idempotency follows ProjectService semantics.
+12. Director proposals cannot bypass validation or authorization.
+13. Agent invocations remain under AgentManager.
+14. Tool execution occurs only after successful Orchestrator authorization and operational admission.
+15. ToolManager remains responsible for tool execution.
+16. AuthorizedToolInvocation can only be constructed through the trusted platform path.
+17. Approval decisions support `APPROVE`, `REJECT` and `REQUEST_CHANGES`.
+18. Approval decision values are not confused with resulting approval statuses.
+19. Human decision identity originates from trusted platform context.
+20. ApprovalService remains authoritative for approval state and history.
+21. Concurrent approval decisions cannot silently overwrite each other.
+22. Unknown approval outcomes are reconciled before retry.
+23. UserRequests remain distinct from formal approvals.
+24. Task operations delegate business validation to TaskService.
+25. Task retry respects active and uncertain execution conditions.
+26. Artifact queries use explicit versions.
+27. Query operations do not modify business state.
+28. Event and notification operations respect their ownership boundaries.
+29. PlatformLifecycleManager restrictions are applied through the approved admission control contract.
+30. PlatformLifecycleManager remains the owner of platform lifecycle state and recovery coordination.
+31. NOT_READY blocks ordinary work.
+32. READY permits consideration of operations but does not bypass authorization or Emergency Stop.
+33. DEGRADED permits only operations whose required capabilities are explicitly available.
+34. Missing or unknown capability information does not result in unrestricted admission.
+35. Emergency Stop remains independent of platform lifecycle readiness.
+36. READY does not clear Emergency Stop.
+37. Clearing Emergency Stop does not make a NOT_READY platform operational.
+38. Clearing Emergency Stop does not remove DEGRADED capability restrictions.
+39. Emergency Stop takes precedence over ordinary permissions and lifecycle readiness.
+40. Recovery does not bypass current authorization, operational admission or Emergency Stop.
+41. Unknown outcomes remain distinct from confirmed failures.
+42. Duplicate requests do not create duplicate logical effects.
+43. Correlation and causation information is preserved across delegated operations.
+44. Authorization and admission decisions remain auditable and distinguishable.
+45. Public errors and logs do not expose secrets or unauthorized information.
+46. Integration tests demonstrate compatibility with approved dependent service contracts.
+47. System tests demonstrate correct coordination across the platform.
+48. Architectural boundary tests demonstrate that Orchestrator does not assume responsibilities belonging to other components.
 
 ---
 

@@ -2462,8 +2462,4 @@ It gives particular attention to the areas where incorrect behavior could compro
 
 The test strategy deliberately avoids defining lifecycle business rules that remain unapproved.
 
-Once the interface amendment has been incorporated into the consolidated interface document and the remaining lifecycle policies have been approved, this strategy will provide the basis for implementing and validating WorkflowService.
 
-**The next step is to review this test strategy, approve it, and incorporate it into the repository at:**
-
-`docs/05-quality/workflow-service-test-strategy.md`

@@ -1,312 +1,768 @@
-# ModelSelector — Diseño e interfaz
+# ModelSelector — Public Interface Specification
 
-**Versión:** 0.1  
-**Fecha:** 2026-12-12  
-**Estado:** Diseño aprobado  
-**Ubicación prevista:** `docs/04-specifications/model-selection-interface.md`
+**Project:** AI-Software-Development-Team  
+**Document:** ModelSelector Public Interface  
+**Version:** 0.2  
+**Status:** Approved  
+**Date:** 2026-12-20  
+**Destination:** `docs/04-specifications/model-selection-interface.md`
 
-## 1. Propósito
+---
 
-`ModelSelector` resuelve qué modelo LLM debe utilizarse para una invocación concreta de un agente.
+## 1. Purpose
 
-Utiliza las asignaciones configuradas, los requisitos del agente y de la tarea, las restricciones de plataforma y la información de `ModelRegistry`. Devuelve una selección explícita, compatible y versionada.
+This document defines the public interface and data contracts of `ModelSelector`.
 
-`ModelSelector` no ejecuta peticiones LLM ni autoriza por sí mismo la ejecución de una invocación.
+It translates the architectural responsibilities established in:
 
-## 2. Responsabilidades
+- `docs/03-architecture/model-selector-design.md`
 
-1. Consultar las asignaciones aplicables.
-2. Aplicar la precedencia entre ámbitos.
-3. Consultar `ModelRegistry` para obtener las definiciones correspondientes.
-4. Comprobar las capacidades requeridas.
-5. Comprobar límites de contexto, salida, parámetros y modalidades.
-6. Comprobar las restricciones de política y recursos conocidas.
-7. Resolver los parámetros efectivos de inferencia.
-8. Devolver un objeto `ModelSelection` inmutable y versionado.
-9. Resolver una alternativa preconfigurada cuando otro componente solicite evaluar un fallback.
+into explicit contracts suitable for implementation and testing.
 
-No corresponde a `ModelSelector`:
+ModelSelector resolves the model configuration for a specific agent invocation using:
 
-- Ejecutar peticiones al proveedor.
-- Comprobar directamente la disponibilidad en tiempo real de un servidor.
-- Reservar CPU, memoria u otros recursos.
-- Modificar asignaciones.
-- Aprobar o activar modelos.
-- Elegir qué agente debe ejecutarse.
-- Autorizar una nueva invocación.
-- Sustituir silenciosamente un modelo no disponible.
+- Applicable model assignments.
+- Agent requirements.
+- Task-specific requirements.
+- Platform constraints and policies.
+- Versioned catalog information provided by ModelRegistry.
 
-## 3. Fuentes de requisitos
+It returns an immutable and versioned `ModelSelection`.
 
-Los requisitos de capacidades proceden de dos fuentes:
+ModelSelector does not execute LLM requests, authorize invocations, reserve resources or monitor provider availability.
 
-1. `AgentDefinition`: capacidades mínimas necesarias para el rol.
-2. `AgentTask`: requisitos adicionales específicos de la tarea.
+## 2. Interface Design Principles
 
-`ModelSelector` combina ambos conjuntos y distingue entre:
+The public interface follows these principles:
 
-- **Obligatorios:** su ausencia impide seleccionar el modelo.
-- **Opcionales:** su ausencia no impide la selección, pero debe quedar reflejada en el resultado cuando sea relevante.
+1. Requests and returned snapshots are immutable.
+2. Model, provider and assignment versions are explicit.
+3. Selection is deterministic for the same inputs and snapshots.
+4. Assignment scope precedence is applied consistently.
+5. Mandatory requirements cannot be removed by lower-authority inputs.
+6. Unknown capabilities are not assumed to be supported.
+7. Completed selections are immutable.
+8. Fallback creates a new selection and preserves the original.
+9. Authorization remains external to ModelSelector.
+10. Public contracts do not expose repositories or persistence details.
+11. Errors use stable platform error codes.
+12. Secrets and credentials are never included in selection results.
 
-Ejemplo conceptual:
+## 3. Public Interface
 
-- Un Arquitecto puede requerir `chat` y `structured_output`.
-- Una tarea de análisis de diagramas puede añadir `vision`.
-- Una tarea que requiera proponer llamadas a herramientas puede exigir `tool_calling`.
-
-La definición del agente expresa los requisitos generales del rol. La tarea puede añadir requisitos, pero no eliminar requisitos obligatorios establecidos por el agente o por la plataforma.
-
-## 4. Precedencia de asignaciones
-
-La precedencia entre ámbitos es:
-
-1. Tarea.
-2. Agente.
-3. Plataforma.
-
-Se evalúan primero las asignaciones del ámbito de mayor precedencia que resulten aplicables, respetando siempre las políticas y restricciones de plataforma.
-
-Dentro de un mismo ámbito, las asignaciones se ordenan por `priority`.
-
-### 4.1 Empates
-
-Si dos asignaciones aplicables del mismo ámbito tienen la misma prioridad y no existe una regla de desempate explícita, se considera una ambigüedad de configuración. `ModelSelector` devuelve `AMBIGUOUS_ASSIGNMENT`; no elige arbitrariamente.
-
-### 4.2 Alternativas configuradas
-
-Si el modelo de mayor prioridad no satisface los requisitos técnicos, se evalúa la siguiente asignación configurada, siempre dentro de las reglas de precedencia y prioridad.
-
-Esta evaluación es una resolución determinista de configuración. No es un fallback reactivo ante un fallo de ejecución.
-
-Si ninguna asignación aplicable resulta compatible, la selección falla explícitamente.
-
-## 5. Compatibilidad del modelo
-
-Antes de devolver una selección, `ModelSelector` comprueba las restricciones conocidas.
-
-### 5.1 Capacidades
-
-Todas las capacidades obligatorias deben estar disponibles y contar con el nivel de evidencia requerido por la política. No se presume que una capacidad desconocida esté soportada.
-
-### 5.2 Contexto y salida
-
-- La ventana de contexto debe admitir el contexto previsto por `ContextBuilder`.
-- El límite de salida debe permitir la respuesta requerida.
-- Deben considerarse las reservas de tokens para instrucciones, mensajes y salida.
-
-`ModelSelector` valida los límites conocidos. `ContextBuilder` es responsable de construir y ajustar el contexto concreto.
-
-### 5.3 Parámetros
-
-Los parámetros configurados deben estar admitidos por el modelo y el proveedor, y respetar sus límites conocidos.
-
-### 5.4 Modalidades y formato
-
-Se comprueba que el modelo admita las modalidades de entrada y salida necesarias, así como el formato de respuesta requerido.
-
-### 5.5 Recursos
-
-Para modelos locales se comprueba la compatibilidad con las restricciones de recursos declaradas por la plataforma. Esta comprobación no reserva recursos ni garantiza disponibilidad física en el instante de ejecución.
-
-La reserva y liberación efectiva corresponden a `ResourceManager`.
-
-### 5.6 Políticas
-
-La selección debe respetar las restricciones de seguridad, uso y configuración de la plataforma.
-
-Si una característica obligatoria es desconocida o no verificable conforme a la política, la selección falla explícitamente en lugar de asumir soporte.
-
-## 6. ModelSelection
-
-`ModelSelector` devuelve un objeto `ModelSelection` inmutable que representa la decisión tomada para una invocación concreta.
-
-Debe incluir, como mínimo:
-
-| Campo | Descripción |
-|---|---|
-| `selection_id` | Identificador único de la selección. |
-| `model_id` | Identificador lógico del modelo. |
-| `model_version` | Versión seleccionada. |
-| `provider_id` | Proveedor seleccionado. |
-| `provider_version` | Versión de la definición del proveedor. |
-| `adapter_id` | Adaptador técnico que debe utilizarse. |
-| `model_identifier` | Identificador concreto requerido por el proveedor. |
-| `assignment_id` | Asignación que originó la selección. |
-| `assignment_version` | Versión de la asignación. |
-| `assignment_scope` | Ámbito de asignación aplicado. |
-| `resolved_parameters` | Parámetros efectivos de inferencia. |
-| `required_capabilities` | Capacidades obligatorias y opcionales requeridas. |
-| `available_capabilities` | Capacidades registradas y su evidencia. |
-| `compatibility_result` | Restricciones comprobadas y resultado. |
-| `configuration_version` | Versión de configuración relevante. |
-| `selected_at` | Fecha y hora de selección. |
-| `correlation_id` | Identificador de trazabilidad. |
-
-La selección debe ser autocontenida en cuanto a las referencias y versiones necesarias para identificar qué se decidió. No debe contener credenciales ni secretos.
-
-## 7. Fijación durante la ejecución
-
-Cada invocación obtiene su propio `ModelSelection`.
-
-Una vez iniciada la invocación:
-
-- El modelo y la versión quedan fijados.
-- La configuración efectiva queda fijada.
-- Los cambios posteriores de catálogo o asignaciones no alteran la invocación iniciada.
-- La selección original se conserva para auditoría y recuperación.
-
-Si una ejecución se reanuda, se intentará conservar la selección original cuando sea técnicamente posible. Si el modelo original ya no está disponible, no se sustituye silenciosamente: se aplica una política explícita de recuperación, con las autorizaciones correspondientes.
-
-## 8. Interfaz pública
-
-Interfaz conceptual:
+### 3.1 ModelSelector
 
 ```python
-class ModelSelector:
+class ModelSelector(Protocol):
 
     def select_model(
         self,
-        agent_id,
-        task,
-        execution_context
-    ) -> ModelSelection:
+        request: "ModelSelectionRequest",
+    ) -> "ModelSelectionResult":
         ...
 
     def resolve_fallback(
         self,
-        previous_selection,
-        error,
-        execution_context
-    ) -> ModelSelection:
+        request: "ModelFallbackRequest",
+    ) -> "ModelSelectionResult":
+        ...
+
+    def get_selection(
+        self,
+        selection_id: str,
+        execution_context: "ModelSelectionExecutionContext",
+    ) -> "ModelSelectionQueryResult":
         ...
 ```
 
-`select_model` resuelve la asignación y compatibilidad para una invocación nueva.
+`select_model` resolves a model for a new invocation.
 
-`resolve_fallback` evalúa una alternativa previamente configurada para una selección anterior. No ejecuta la petición, no autoriza una nueva invocación y no modifica la selección original.
+`resolve_fallback` evaluates a preconfigured alternative after an eligible execution failure. It does not authorize or execute a new invocation.
 
-La autorización y los límites operativos de una nueva invocación siguen bajo control del Orquestador.
+`get_selection` retrieves an existing immutable selection.
 
-## 9. Fallback
+The interface does not expose methods to modify or delete completed selections.
 
-El fallback es una recuperación explícita ante determinados errores de ejecución. No debe confundirse con la evaluación de alternativas durante la selección inicial.
+### 3.2 Interface boundaries
 
-### 9.1 Responsabilidades
+ModelSelector does not provide:
 
-- `LLMService`: detecta y clasifica el error técnico.
-- `AgentManager`: evalúa si corresponde solicitar una alternativa conforme a la política de recuperación.
-- `Orchestrator`: autoriza la nueva invocación y comprueba límites operativos.
-- `ModelSelector`: resuelve una alternativa preconfigurada y compatible.
+- Provider invocation methods.
+- Provider health checks.
+- Resource reservation or release.
+- Model or assignment registration.
+- Model activation or approval.
+- Agent selection.
+- Invocation authorization.
+- Arbitrary repository queries.
+- Direct database access.
 
-`ModelSelector` devuelve una nueva selección. No ejecuta la petición.
+## 4. Common Contract Conventions
 
-### 9.2 Condiciones
+### 4.1 Identifiers
 
-- **Errores transitorios:** desconexión, timeout o indisponibilidad temporal pueden permitir fallback según la política.
-- **Errores de configuración:** credenciales inválidas, parámetros incompatibles o modelo mal identificado no provocan fallback automático.
-- **Errores de capacidad:** solo se admite una alternativa preconfigurada que satisfaga todos los requisitos obligatorios.
-- **Errores de seguridad o autorización:** no permiten fallback para eludir restricciones.
+Identifiers are stable, non-empty strings.
 
-La selección original se conserva. Se registra el error original, la decisión de recuperación, la alternativa seleccionada y la autorización correspondiente.
+The following identifiers are distinct:
 
-## 10. Disponibilidad operativa
+- `selection_id`
+- `model_id`
+- `provider_id`
+- `assignment_id`
+- `agent_id`
+- `task_id`
+- `execution_id`
+- `correlation_id`
 
-Se mantienen separadas tres responsabilidades:
+An identifier must not be interpreted as a version reference.
 
-- `ModelRegistry`: catálogo y estados administrativos.
-- `ModelSelector`: asignación y compatibilidad.
-- `LLMService`: disponibilidad operativa en tiempo real.
+### 4.2 Exact version references
 
-Un modelo puede estar `ACTIVE` en el catálogo mientras el proveedor está temporalmente desconectado.
+Model and provider references use the platform's established definition reference:
 
-`ModelSelector` no consulta directamente el estado interno de `LLMService`. La ejecución comprueba la disponibilidad operativa y devuelve un error normalizado cuando no puede atender la petición.
+```python
+@dataclass(frozen=True)
+class DefinitionReference:
+    definition_id: str
+    version: str
+```
 
-La recuperación se gestiona mediante `AgentManager`, `ModelSelector` y el Orquestador, conforme a la política de fallback.
+A reference identifies one exact definition version.
 
-## 11. Errores normalizados
+ModelSelector must not silently replace an unavailable version with a newer one.
 
-Códigos iniciales:
+### 4.3 Execution context
 
-| Código | Significado |
+ModelSelector receives a trusted execution context from the platform.
+
+```python
+@dataclass(frozen=True)
+class ModelSelectionExecutionContext:
+    execution_id: str
+    project_id: str
+    correlation_id: str
+    causation_id: str | None
+```
+
+The execution context provides traceability and execution scope.
+
+It is not an authorization grant.
+
+Actor identity and authorization decisions remain under the platform's trusted authorization mechanism and Orchestrator.
+
+The caller must not use arbitrary agent-generated content to establish trusted execution identity.
+
+## 5. Requirement Contracts
+
+### 5.1 RequirementSource
+
+Requirement sources are identified as:
+
+- `PLATFORM`
+- `AGENT`
+- `TASK`
+- `INVOCATION`
+
+The source identifies where a requirement originated. It does not independently grant authority.
+
+### 5.2 RequirementStrength
+
+Requirements have one of two strengths:
+
+- `MANDATORY`
+- `OPTIONAL`
+
+A mandatory requirement must be satisfied.
+
+An optional requirement may be unmet if the resulting limitation is explicitly represented in the compatibility report and platform policy permits the selection.
+
+### 5.3 CapabilityRequirement
+
+```python
+@dataclass(frozen=True)
+class CapabilityRequirement:
+    capability_id: str
+    strength: "RequirementStrength"
+    minimum_evidence_level: "CapabilityEvidenceLevel | None"
+    source: "RequirementSource"
+```
+
+The minimum evidence level is optional only when the applicable platform policy defines a default.
+
+An unknown or insufficient evidence level cannot satisfy a mandatory requirement.
+
+### 5.4 ModelRequirements
+
+```python
+@dataclass(frozen=True)
+class ModelRequirements:
+    capabilities: tuple[CapabilityRequirement, ...]
+    minimum_context_window: int | None
+    minimum_output_limit: int | None
+    required_input_modalities: frozenset[str]
+    required_output_modalities: frozenset[str]
+    required_response_format: str | None
+    required_parameters: Mapping[str, object]
+    optional_parameters: Mapping[str, object]
+```
+
+Requirements are immutable.
+
+The effective requirements must preserve the source and strength of each requirement.
+
+A task or invocation may add requirements but cannot remove mandatory agent or platform requirements.
+
+The exact agent and task requirement structures remain owned by their respective domain contracts.
+
+ModelSelector consumes their validated snapshots and does not redefine their business rules.
+
+## 6. ModelSelectionRequest
+
+```python
+@dataclass(frozen=True)
+class ModelSelectionRequest:
+    agent_id: str
+    task_id: str
+    task_type: str | None
+    requirements: ModelRequirements
+    execution_context: ModelSelectionExecutionContext
+    requested_parameters: Mapping[str, object]
+    idempotency_key: str
+```
+
+### 6.1 Field semantics
+
+- `agent_id`: identifies the agent definition whose requirements apply.
+- `task_id`: identifies the task associated with the invocation.
+- `task_type`: optional classification used by TASK-scope assignments when applicable.
+- `requirements`: validated effective requirements supplied by the platform.
+- `execution_context`: trusted execution and traceability context.
+- `requested_parameters`: invocation-level inference parameters.
+- `idempotency_key`: identifies repeated equivalent selection requests.
+
+The request does not contain arbitrary model definitions or provider credentials.
+
+ModelSelector obtains catalog definitions and assignments through ModelRegistry.
+
+### 6.2 Requirement ownership
+
+AgentRegistry owns agent definitions and their lifecycle.
+
+TaskService owns task definitions and task-specific business information.
+
+ModelSelector consumes the applicable requirement snapshots through the platform integration layer.
+
+It does not modify agent definitions or task records.
+
+## 7. Assignment Resolution Contract
+
+### 7.1 AssignmentScope
+
+Assignment scopes are:
+
+- `TASK`
+- `AGENT`
+- `PLATFORM`
+
+The precedence is:
+
+1. TASK
+2. AGENT
+3. PLATFORM
+
+### 7.2 Resolution rules
+
+ModelSelector retrieves applicable active assignments through the ModelRegistry public interface.
+
+It determines the highest-precedence scope containing applicable assignments.
+
+Candidates within that scope are evaluated by priority.
+
+If two applicable assignments have the same priority and no explicit tie-breaking rule exists, the result is `AMBIGUOUS_ASSIGNMENT`.
+
+If a candidate is incompatible, the next candidate in the same applicable scope may be evaluated.
+
+If no candidate in the highest-precedence applicable scope is compatible, selection fails.
+
+ModelSelector must not silently move to a lower-precedence scope to bypass an incompatible higher-precedence assignment.
+
+Platform-wide mandatory restrictions apply regardless of assignment scope.
+
+### 7.3 Assignment snapshots
+
+Each evaluated assignment must be identified by its exact version.
+
+The selector must preserve:
+
+- Assignment identifier.
+- Assignment version.
+- Scope.
+- Priority.
+- Exact model reference.
+- Assignment configuration relevant to the selection.
+
+ModelSelector does not create or modify assignments.
+
+## 8. ModelSelection
+
+### 8.1 Structure
+
+```python
+@dataclass(frozen=True)
+class ModelSelection:
+    selection_id: str
+
+    execution_id: str
+    agent_id: str
+    task_id: str
+
+    model_reference: DefinitionReference
+    provider_reference: DefinitionReference
+
+    adapter_id: str
+    adapter_version: str
+    model_identifier: str
+
+    assignment_reference: DefinitionReference
+    assignment_scope: "AssignmentScope"
+    assignment_priority: int
+
+    resolved_parameters: Mapping[str, object]
+
+    requirements: ModelRequirements
+    available_capabilities: tuple["ModelCapabilityEvidence", ...]
+
+    compatibility_report: "ModelCompatibilityReport"
+
+    configuration_version: str
+
+    previous_selection_id: str | None
+    selected_at: datetime
+    correlation_id: str
+```
+
+### 8.2 Invariants
+
+A ModelSelection:
+
+1. Identifies one exact model version.
+2. Identifies one exact provider version.
+3. Identifies the assignment that produced the selection.
+4. Contains the effective inference parameters.
+5. Preserves the requirements used for compatibility evaluation.
+6. Contains the compatibility result.
+7. Contains no credentials or secret values.
+8. Cannot be modified after creation.
+9. Is not an authorization grant.
+10. Does not guarantee runtime provider availability.
+
+`previous_selection_id` is `None` for an initial selection.
+
+For a fallback selection, it references the original selection from which recovery was requested.
+
+### 8.3 Selection immutability
+
+A completed selection is immutable.
+
+Changes to model definitions, assignments or platform configuration do not alter an existing selection.
+
+A new decision requires a new selection record.
+
+## 9. Compatibility Contracts
+
+### 9.1 CompatibilityStatus
+
+The compatibility status is:
+
+- `COMPATIBLE`
+- `COMPATIBLE_WITH_WARNINGS`
+- `INCOMPATIBLE`
+
+Only `COMPATIBLE` and `COMPATIBLE_WITH_WARNINGS` may produce a selection, subject to platform policy.
+
+### 9.2 CompatibilityCheckResult
+
+```python
+@dataclass(frozen=True)
+class CompatibilityCheckResult:
+    check_id: str
+    status: "CompatibilityStatus"
+    requirement_source: "RequirementSource | None"
+    requirement_strength: "RequirementStrength | None"
+    message: str | None
+```
+
+### 9.3 ModelCompatibilityReport
+
+```python
+@dataclass(frozen=True)
+class ModelCompatibilityReport:
+    status: "CompatibilityStatus"
+    checks: tuple[CompatibilityCheckResult, ...]
+    warnings: tuple[str, ...]
+    evaluated_at: datetime
+```
+
+### 9.4 Compatibility rules
+
+The validator evaluates:
+
+- Mandatory and optional capabilities.
+- Capability evidence levels.
+- Context window.
+- Output limits.
+- Supported parameters.
+- Input and output modalities.
+- Response format.
+- Provider and adapter compatibility.
+- Declared resource constraints.
+- Platform restrictions.
+
+A mandatory incompatibility produces `INCOMPATIBLE`.
+
+Unknown mandatory characteristics cannot be treated as compatible.
+
+The report must explain failed checks without exposing sensitive configuration.
+
+## 10. Parameter Resolution
+
+### 10.1 Parameter precedence
+
+Effective parameters are resolved from applicable configuration sources:
+
+- Platform restrictions and mandatory defaults.
+- Agent defaults.
+- Assignment configuration.
+- Task-specific configuration.
+- Invocation-level requested parameters.
+
+The exact precedence of configurable values must respect the authority of each source.
+
+A lower-authority source cannot override a mandatory platform restriction.
+
+### 10.2 Parameter validation
+
+Every effective parameter must be supported by the selected model and provider.
+
+Known parameter limits must be respected.
+
+An unsupported mandatory parameter makes the candidate incompatible.
+
+Optional unsupported parameters may be omitted only when the omission is explicitly recorded in the compatibility report.
+
+The resolver must not silently reinterpret a parameter or substitute a different value without an explicit rule.
+
+### 10.3 Parameter immutability
+
+The final `resolved_parameters` mapping is immutable.
+
+It represents the values fixed for the selection.
+
+## 11. Fallback Contract
+
+### 11.1 ModelFallbackRequest
+
+```python
+@dataclass(frozen=True)
+class ModelFallbackRequest:
+    previous_selection_id: str
+    original_request: ModelSelectionRequest
+    failure_classification: str
+    failure_code: str
+    excluded_assignment_references: tuple[DefinitionReference, ...]
+    execution_context: ModelSelectionExecutionContext
+    idempotency_key: str
+```
+
+The request identifies:
+
+- The original selection.
+- The original selection requirements and execution context.
+- The normalized execution failure.
+- Assignments already excluded from fallback evaluation.
+- The trusted execution context.
+- The idempotency identity.
+
+The failure classification is supplied by the platform recovery process. ModelSelector does not independently classify provider errors.
+
+### 11.2 Fallback rules
+
+Fallback is a new selection operation.
+
+ModelSelector:
+
+1. Retrieves the original selection.
+2. Verifies that it belongs to the supplied execution.
+3. Preserves the original requirements.
+4. Evaluates eligible preconfigured alternatives.
+5. Excludes the previous selection and explicitly excluded assignments.
+6. Applies the original applicable assignment scope and its priority rules.
+7. Verifies compatibility with all mandatory requirements.
+8. Creates a new immutable ModelSelection when an eligible alternative exists.
+
+Fallback must not use a lower-precedence assignment scope to bypass the original assignment policy.
+
+The original selection is never modified.
+
+### 11.3 Fallback boundaries
+
+ModelSelector does not:
+
+- Decide whether a retry is safe.
+- Decide whether a new invocation is authorized.
+- Execute the alternative model.
+- Treat an uncertain execution outcome as a confirmed provider failure.
+- Bypass security or platform restrictions.
+
+AgentManager evaluates whether fallback should be requested.
+
+Orchestrator authorizes the new invocation and enforces operational limits.
+
+LLMService executes the new request after authorization and selection.
+
+### 11.4 Fallback errors
+
+Fallback may fail when:
+
+- No eligible alternative exists.
+- All alternatives are incompatible.
+- The original selection cannot be retrieved.
+- The original selection belongs to another execution.
+- The failure classification does not permit fallback under the applicable policy.
+- The assignment configuration is ambiguous.
+- A mandatory platform restriction prevents the alternative.
+
+## 12. Selection Results
+
+### 12.1 ModelSelectionResult
+
+```python
+@dataclass(frozen=True)
+class ModelSelectionResult:
+    selection: ModelSelection | None
+    error: PlatformError | None
+```
+
+A successful result contains a selection and no error.
+
+A failed result contains no selection and a normalized error.
+
+The result must not contain contradictory success and failure information.
+
+### 12.2 ModelSelectionQueryResult
+
+```python
+@dataclass(frozen=True)
+class ModelSelectionQueryResult:
+    selection: ModelSelection | None
+    error: PlatformError | None
+```
+
+A missing or inaccessible selection is represented through the applicable normalized error.
+
+## 13. Idempotency and Concurrency
+
+### 13.1 Idempotency
+
+Selection operations use an idempotency key.
+
+The request fingerprint includes all semantically relevant inputs:
+
+- Agent and task identities.
+- Effective requirements.
+- Execution context identity.
+- Requested parameters.
+- Relevant configuration references.
+- Previous selection and failure information for fallback.
+
+Rules:
+
+| Existing request | Required behavior |
 |---|---|
-| `MODEL_NOT_FOUND` | No existe el modelo solicitado o referenciado. |
-| `PROVIDER_NOT_FOUND` | No existe el proveedor requerido. |
-| `MODEL_NOT_ACTIVE` | El modelo no está habilitado para nuevas selecciones. |
-| `NO_ASSIGNMENT_FOUND` | No existe asignación aplicable. |
-| `AMBIGUOUS_ASSIGNMENT` | Hay asignaciones ambiguas con la misma prioridad. |
-| `CAPABILITY_NOT_SUPPORTED` | Falta una capacidad obligatoria. |
-| `MODEL_INCOMPATIBLE` | El modelo incumple alguna restricción técnica. |
-| `INVALID_ASSIGNMENT` | La asignación o sus referencias no son válidas. |
-| `MODEL_CONFIGURATION_ERROR` | La configuración del modelo no es válida. |
+| Same key and same fingerprint, completed | Return the existing selection. |
+| Same key and same fingerprint, in progress | Return or reference the existing operation. |
+| Same key and different fingerprint | Return `IDEMPOTENCY_CONFLICT`. |
+| Existing outcome unknown | Preserve uncertainty and require reconciliation. |
 
-Cada error incluye un código estable, mensaje genérico, información técnica interna y contexto de trazabilidad. Los detalles sensibles no se exponen al agente ni al usuario.
+An equivalent request must not create multiple logical selections merely because the caller did not receive the original response.
 
-## 12. Persistencia y auditoría
+### 13.2 Concurrency
 
-La información se obtiene mediante los repositorios del catálogo:
+Concurrent selection requests must not mutate shared assignment or model definitions.
 
-- `ProviderRepository`
-- `ModelRepository`
-- `CapabilityRepository`
-- `AgentModelAssignmentRepository`
+Selection creation must preserve the exact catalog and configuration versions used.
 
-La persistencia inicial es SQLite a través de la capa desacoplada de persistencia.
+A concurrent catalog change must not cause a partially resolved selection containing incompatible versions.
 
-Los cambios de asignaciones y definiciones quedan auditados. Las definiciones activas se versionan en lugar de modificarse directamente. Las selecciones históricas conservan referencias a las versiones utilizadas.
+Where a consistent snapshot cannot be established, the operation must fail or be repeated under an explicit safe policy.
 
-No se almacenan credenciales en los repositorios del catálogo.
+## 14. Persistence and Historical Queries
 
-## 13. Organización interna
+ModelSelector owns the persistence of completed selection records.
 
-| Componente | Responsabilidad |
+It does not own model definitions, provider definitions or assignments.
+
+The initial persistence implementation uses SQLite through platform persistence abstractions.
+
+Historical selections remain immutable and addressable by `selection_id`.
+
+A selection query must return the exact stored selection, not recompute it using current assignments.
+
+Selection retention and detailed persistence constraints are implementation-level concerns, subject to platform retention policy.
+
+No provider credentials or secret values may be persisted as part of a selection.
+
+## 15. Errors
+
+The initial error catalogue includes:
+
+| Error code | Meaning |
 |---|---|
-| `ModelRegistry` | Fachada para consultar y gestionar el catálogo. |
-| `ModelSelector` | Resolver el modelo para una invocación. |
-| `CompatibilityValidator` | Comprobar capacidades y restricciones. |
-| `AssignmentValidator` | Validar asignaciones y referencias. |
-| Repositorios | Consultar definiciones y asignaciones versionadas. |
+| `MODEL_NOT_FOUND` | Exact model reference does not exist. |
+| `PROVIDER_NOT_FOUND` | Exact provider reference does not exist. |
+| `MODEL_NOT_ACTIVE` | Model is not eligible for new selections. |
+| `NO_ASSIGNMENT_FOUND` | No applicable assignment exists. |
+| `AMBIGUOUS_ASSIGNMENT` | Applicable assignments have an unresolved priority ambiguity. |
+| `CAPABILITY_NOT_SUPPORTED` | A mandatory capability is missing or insufficiently evidenced. |
+| `MODEL_INCOMPATIBLE` | Candidate violates a mandatory technical requirement. |
+| `INVALID_ASSIGNMENT` | Assignment or its references are invalid. |
+| `MODEL_CONFIGURATION_ERROR` | Effective model configuration is invalid. |
+| `INVALID_SELECTION_REQUEST` | Selection request is invalid. |
+| `SELECTION_NOT_FOUND` | Selection does not exist or is not accessible. |
+| `SELECTION_VERSION_CONFLICT` | Required exact version or snapshot consistency cannot be established. |
+| `FALLBACK_NOT_ALLOWED` | Fallback is not permitted for the supplied failure classification. |
+| `NO_FALLBACK_AVAILABLE` | No compatible preconfigured alternative exists. |
+| `IDEMPOTENCY_CONFLICT` | Same idempotency key was used with different request content. |
+| `OPERATION_OUTCOME_UNKNOWN` | Selection outcome cannot yet be established. |
+| `UNAUTHORIZED` | Operation is not authorized by the platform. |
+| `DEPENDENCY_UNAVAILABLE` | Required dependency is unavailable. |
+| `INTERNAL_ERROR` | Unexpected internal failure. |
 
-Las responsabilidades se separan sin introducir capas innecesarias. Los validadores pueden comenzar como colaboradores internos y evolucionar a componentes independientes cuando la implementación lo justifique.
+Errors must use the platform `PlatformError` contract.
 
-## 14. Estrategia de pruebas
+Sensitive provider configuration, credentials and secrets must not be exposed.
 
-### 14.1 Pruebas unitarias
+## 16. Events and Audit
 
-- Precedencia tarea/agente/plataforma.
-- Orden de prioridades.
-- Empates y ambigüedad.
-- Ausencia de asignaciones.
-- Referencias y versiones inexistentes.
-- Capacidades obligatorias y opcionales.
-- Restricciones de contexto, salida, parámetros y modalidades.
-- Características desconocidas.
-- Políticas y restricciones de recursos declaradas.
+Selection creation and fallback decisions must be traceable.
 
-### 14.2 Pruebas de fallback
+The initial event vocabulary may include:
 
-- Errores transitorios que permiten alternativa.
-- Errores de configuración que no permiten fallback automático.
-- Alternativas inexistentes o incompatibles.
-- Errores de seguridad y autorización.
-- Conservación de selección original y trazabilidad.
-- Ausencia de ejecución o autorización dentro de `ModelSelector`.
+- `MODEL_SELECTION_CREATED`
+- `MODEL_SELECTION_FAILED`
+- `MODEL_FALLBACK_RESOLVED`
+- `MODEL_FALLBACK_FAILED`
 
-### 14.3 Pruebas de integración
+Events must identify:
 
-- Consultas a repositorios SQLite.
-- Versionado de asignaciones y modelos.
-- Integración con `ModelRegistry`.
-- Resolución de selecciones a partir de configuraciones reales.
+- Selection or operation identifier.
+- Execution identifier.
+- Agent and task identifiers.
+- Model and provider references when applicable.
+- Assignment reference.
+- Previous selection identifier for fallback.
+- Correlation identifier.
+- Event and contract versions.
 
-Las pruebas unitarias utilizarán dobles y no dependerán de Ollama ni de conexiones externas. Las pruebas reales con proveedores se mantendrán en una suite de integración separada.
+Events must not contain secrets or unrestricted request content.
 
-## 15. Límites del MVP
+State persistence and corresponding event intent must use the established platform EventPublisher and Transactional Outbox mechanism when event publication is required.
 
-- Asignaciones declarativas y versionadas.
-- Precedencia determinista por ámbito y prioridad.
-- Compatibilidad basada en información registrada y verificable.
-- Selección fijada por invocación.
-- Fallback únicamente mediante alternativas preconfiguradas y autorizadas.
-- Sin selección dinámica basada en métricas de rendimiento o coste en tiempo real.
-- Sin modificación autónoma de asignaciones.
-- Sin sustitución silenciosa de modelos.
+ModelSelector must not introduce a separate event transport.
+
+## 17. Security and Authorization
+
+The Orchestrator remains responsible for authorization.
+
+ModelSelector must:
+
+- Receive trusted execution context.
+- Respect project and execution scope.
+- Validate references and versions.
+- Apply platform restrictions.
+- Avoid exposing credentials.
+- Preserve selection traceability.
+- Reject ambiguous or invalid inputs.
+
+A valid ModelSelection does not authorize its execution.
+
+A fallback selection does not authorize a retry or new invocation.
+
+## 18. Dependencies
+
+ModelSelector consumes public contracts from:
+
+- ModelRegistry.
+- AgentRegistry or the applicable agent-definition contract.
+- TaskService or the applicable task contract.
+- Platform configuration and policy services.
+- ResourceManager, when declared resource compatibility information is required.
+- Platform persistence abstractions.
+- EventPublisher and Transactional Outbox.
+
+ModelSelector must not access the internal repositories of these components.
+
+ModelRegistry remains the owner of provider, model, capability and assignment definitions.
+
+ModelSelector owns selection decisions and selection history.
+
+## 19. Implementation Constraints
+
+The implementation must preserve these boundaries:
+
+1. ModelSelector does not perform inference.
+2. ModelSelector does not authorize invocations.
+3. ModelSelector does not reserve resources.
+4. ModelSelector does not modify assignments.
+5. ModelSelector does not modify model definitions.
+6. ModelSelector does not perform runtime provider health checks.
+7. ModelSelector does not silently substitute models.
+8. Historical selections are immutable.
+9. Fallback produces a new selection.
+10. Exact version references are preserved.
+11. Unknown mandatory capabilities are not assumed to be supported.
+12. Repository access remains internal to the owning component.
+13. Cross-component operations do not assume a global transaction.
+
+## 20. Acceptance Criteria
+
+The interface is acceptable when:
+
+- ModelSelector resolves assignments deterministically.
+- Scope precedence is applied consistently.
+- Priority ambiguity is rejected.
+- Requirement aggregation preserves mandatory requirements.
+- Exact model and provider versions are preserved.
+- Capability evidence is evaluated.
+- Context, output, parameter and modality constraints are checked.
+- Effective parameters are immutable and traceable.
+- Incompatible candidates are rejected.
+- ModelSelection records are immutable.
+- Fallback creates a separate selection.
+- The original selection remains unchanged.
+- Fallback cannot bypass assignment precedence or platform policy.
+- Selection requests are idempotent.
+- Historical selections can be retrieved without recomputation.
+- Authorization remains external.
+- No secrets are exposed.
+- ModelRegistry is accessed only through its public contract.
+- Events use the established platform event infrastructure.
+
+## 21. Related Documents
+
+- `docs/03-architecture/model-selector-design.md`
+- `docs/03-architecture/model-registry-design.md`
+- `docs/04-specifications/model-registry-interface.md`
+- `docs/03-architecture/agent-manager-design.md`
+- `docs/04-specifications/agent-manager-interface.md`
+- `docs/03-architecture/llm-service-design.md`
+- `docs/04-specifications/llm-service-interface.md`
+- `docs/03-architecture/context-builder-design.md`
+- `docs/04-specifications/agent-contracts.md`
+
+## 22. Version History
+
+| Version | Date | Description |
+|---|---|---|
+| 0.1 | 2026-12-12 | Initial approved interface. |
+| 0.2 | 2026-12-20 | Expanded public contracts and aligned the interface with the approved ModelSelector architecture. |

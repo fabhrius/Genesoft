@@ -408,52 +408,77 @@ The context must be supplied through the authorized application path.
 
 It must not be constructed from arbitrary agent-provided identity fields.
 
-### 6.2 LifecycleOperationContext
 
-Conceptually:
+### 6.2 Separation of Request Metadata and Trusted Context
 
-```python
-@dataclass(frozen=True)
-class LifecycleOperationContext:
-    operation_id: str
+WorkflowService operations use two distinct information sources.
 
-    correlation_id: str
-    causation_id: str | None
+**A. Request metadata**
 
-    expected_version: int | None
-    idempotency_key: str | None
-```
+The request carries operation-specific information required to identify and process the requested operation.
 
-Actor identity and effective authorization information must be supplied by the established trusted execution context.
+Depending on the operation, this includes:
 
-They are intentionally not duplicated in this structure.
+- `operation_id`
+- `correlation_id`
+- `causation_id`
+- `expected_version`
+- `idempotency_key`
 
-The complete operation context may be composed with the platform's shared execution context.
+These values belong to the operation request or its associated operation record.
 
-### 6.3 Context Requirements
+They are not authorization credentials.
+
+**B. Trusted execution context**
+
+The `TrustedExecutionContext` is supplied by the trusted platform boundary.
+
+It carries authenticated actor identity and effective authorization information established by the Orchestrator and the platform's trusted execution infrastructure.
+
+It may also carry shared tracing information according to the established platform contract.
+
+WorkflowService must not construct or trust this context from arbitrary request fields.
+
+The `TrustedExecutionContext` is not a replacement for operation-specific request metadata.
+
+The two structures have different responsibilities and must not duplicate the same fields merely to make them available through multiple access paths.
+
+### 6.3 Operation Metadata Requirements
 
 For state-changing operations:
 
 - `operation_id` is mandatory.
 - `correlation_id` is mandatory.
-- `expected_version` is mandatory for ordinary transitions.
+- `expected_version` is mandatory for ordinary lifecycle transitions.
 - `idempotency_key` is required where the operation contract defines idempotency-key handling.
 - `causation_id` is optional when there is no preceding operation or event.
 
 Initialization has its own concurrency semantics and does not require an existing lifecycle version.
 
-### 6.4 Context Validation
+For non-mutating transition evaluation, `expected_version` identifies the lifecycle snapshot being evaluated.
 
-WorkflowService must reject:
+The request contract is the authoritative source for these operation-specific values.
 
-- Missing operation identity.
+### 6.4 Request and Trusted Context Validation
+
+WorkflowService must validate request metadata, including:
+
+- Missing operation identity where required.
 - Invalid correlation identity.
 - Invalid expected version.
 - Malformed idempotency key.
-- Missing trusted actor context.
-- Invalid or incomplete operation context.
+- Missing or invalid required request fields.
+
+It must also validate that a trusted execution context has been supplied where the operation requires one.
+
+The trusted execution context must originate from the established platform boundary.
+
+WorkflowService must not accept actor identity, authorization decisions, or equivalent security claims merely because they appear in a request payload.
 
 A supplied operation identity does not grant authorization.
+
+A valid request does not establish that the requesting actor is authorized.
+
 
 ## 7. Initialization Contracts
 
@@ -550,6 +575,38 @@ Project creation itself remains owned by ProjectService.
 
 WorkflowService must not create project records.
 
+Before initialization proceeds, WorkflowService must call the read-only `ProjectExistenceQueryPort`.
+
+The result must be interpreted as follows:
+
+**EXISTS**
+
+Initialization may continue to lifecycle policy validation and the remaining initialization checks.
+
+**NOT_FOUND**
+
+Initialization must be rejected with `PROJECT_NOT_FOUND`.
+
+No lifecycle state, initialization history, or successful initialization event may be created.
+
+**UNAVAILABLE**
+
+Initialization must not proceed.
+
+WorkflowService must return or propagate a structured dependency failure according to the established service error convention.
+
+It must not classify the project as nonexistent.
+
+**INCONSISTENT**
+
+Initialization must not proceed.
+
+WorkflowService must report the inconsistency and preserve sufficient diagnostic information for investigation.
+
+It must not create lifecycle state based on an indeterminate project identity.
+
+An unavailable dependency must never be translated into a confirmed negative project-existence result.
+
 ### 7.5 WorkflowService Initialization Operation
 
 ```python
@@ -603,15 +660,40 @@ class WorkflowService(Protocol):
     def get_workflow_state(
         self,
         project_id: str
-    ) -> WorkflowStateSnapshot:
+    ) -> WorkflowStateQueryResult:
         ...
 ```
 
-The exact exception/result adaptation may follow the platform's established service convention.
+The operation must return an explicit query result.
 
-The essential semantic guarantee is that a missing lifecycle state must not be represented as a valid default snapshot.
+It must not fabricate a default lifecycle state or use an exception-free default snapshot to represent an absent lifecycle record.
 
-For consumers that need to distinguish an absent lifecycle record from an unavailable service, the contract must expose that distinction explicitly.
+The result must distinguish the following outcomes:
+
+| Condition | Result |
+|---|---|
+| Project exists and lifecycle is initialized | Snapshot present, no error |
+| Project exists but lifecycle is not initialized | Snapshot absent, `WORKFLOW_NOT_INITIALIZED` |
+| Project does not exist | Snapshot absent, `PROJECT_NOT_FOUND` |
+| Persistence or consistency failure | Snapshot absent, corresponding structured error |
+| Dependency unavailable when required | Snapshot absent, corresponding dependency error |
+
+The service must not return a partially populated snapshot as a substitute for an error.
+
+The `WorkflowStateQueryResult` defined in Section 8.2 is the authoritative result contract.
+
+Consumers must explicitly inspect the query result before using lifecycle state.
+
+In particular:
+
+- WorkflowCoordinator must not interpret an absent snapshot as an initial lifecycle state.
+- TaskService must not infer lifecycle eligibility when lifecycle state is unavailable.
+- Recovery procedures must distinguish an uninitialized workflow from an unavailable or inconsistent persistence state.
+- An error must not be silently converted into a default lifecycle snapshot.
+
+The exact exception adaptation, if required by an implementation convention, belongs to the application-service adapter. It must preserve the semantic distinctions established by this result contract.
+
+
 
 ## 9. Transition Request Contracts
 
@@ -1328,7 +1410,7 @@ class WorkflowService(Protocol):
     def get_workflow_state(
         self,
         project_id: str
-    ) -> WorkflowStateSnapshot:
+    ) -> WorkflowStateQueryResult:
         ...
 
     def evaluate_transition(
@@ -1760,19 +1842,51 @@ Diagnostic information must follow the platform's established structured logging
 
 WorkflowService requires confirmation that a project exists before initializing its lifecycle.
 
+The query must distinguish a confirmed absence from an inability to establish project existence.
+
+```python
+class ProjectExistenceStatus(str, Enum):
+    EXISTS = "EXISTS"
+    NOT_FOUND = "NOT_FOUND"
+    UNAVAILABLE = "UNAVAILABLE"
+    INCONSISTENT = "INCONSISTENT"
+```
+
+```python
+@dataclass(frozen=True)
+class ProjectExistenceQueryResult:
+    status: ProjectExistenceStatus
+
+    error: PlatformError | None
+```
+
 ```python
 class ProjectExistenceQueryPort(Protocol):
 
-    def exists(
+    def get_project_existence(
         self,
         project_id: str
-    ) -> bool:
+    ) -> ProjectExistenceQueryResult:
         ...
 ```
 
-This is a narrow read-only query contract.
+The result semantics are:
 
-It does not permit WorkflowService to create or modify project records.
+| Status | Meaning |
+|---|---|
+| `EXISTS` | The authoritative source confirms that the project exists. |
+| `NOT_FOUND` | The authoritative source confirms that the project does not exist. |
+| `UNAVAILABLE` | The project existence query could not be completed because the dependency or its persistence was unavailable. |
+| `INCONSISTENT` | The query returned contradictory or invalid project identity information. |
+
+For `EXISTS` and `NOT_FOUND`, `error` must be `None`.
+
+For `UNAVAILABLE` and `INCONSISTENT`, `error` must contain a structured error describing the failure.
+
+The adapter must not translate an unavailable dependency into `NOT_FOUND`.
+
+This is a narrow read-only query contract. It does not permit WorkflowService to create or modify project records.
+
 
 ### 22.2 TaskLifecycleQueryPort
 
@@ -2145,10 +2259,17 @@ The central contract boundary is:
 
 **WorkflowCoordinator requests and coordinates lifecycle progression. WorkflowService validates and applies lifecycle changes. The Orchestrator authorizes and controls the operation.**
 
-The remaining business decisions concerning transition matrices, initial state, and phase-specific prerequisites must be explicitly approved before implementation.
+The public lifecycle query returns an explicit `WorkflowStateQueryResult`, preserving the distinction between initialized state, uninitialized lifecycle, nonexistent projects, and unavailable or inconsistent dependencies.
 
-The next document should be:
+Operation-specific metadata remains in the corresponding request contracts. Trusted actor identity and effective authorization information are supplied exclusively through the trusted platform execution context.
+
+Project existence verification uses a four-outcome query contract, ensuring that dependency failures are never misrepresented as confirmed project absence.
+
+The remaining business decisions concerning transition matrices, initial lifecycle values, cross-dimensional invariants, and phase-specific prerequisites must be explicitly approved before implementation.
+
+The dedicated test strategy is available at:
 
 `docs/05-quality/workflow-service-test-strategy.md`
 
-It will define the complete test strategy after this interface specification has been reviewed and approved.
+Implementation must not begin until the outstanding lifecycle policies and the required implementation prerequisites have been resolved.
+

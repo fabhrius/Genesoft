@@ -1656,7 +1656,7 @@ A proposed change that alters an approved lifecycle rule, component ownership bo
 | Version | Date | Status | Description |
 |---|---|---|---|
 | 0.1 | Previous version | Approved | Initial WorkflowService test strategy |
-| 0.2 | 2026-12-22 | Proposed | Consolidated strategy aligned with interface v0.3 and approved WP-01 through WP-17 decisions |
+| 0.2 | 2026-12-22 | Approved | Consolidated strategy aligned with interface v0.3 and approved WP-01 through WP-17 decisions |
 
 ---
 

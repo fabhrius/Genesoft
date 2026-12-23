@@ -4,7 +4,7 @@
 **Document:** WorkflowCoordinator Test Strategy  
 **Version:** 0.2  
 **Date:** 2026-12-20  
-**Status:** Proposed  
+**Status:** Approved  
 **Destination:** `docs/05-quality/workflow-coordinator-test-strategy.md`
 
 ---

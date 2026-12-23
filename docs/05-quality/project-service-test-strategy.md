@@ -4,7 +4,7 @@
 **Document:** `project-service-test-strategy.md`  
 **Version:** 0.2  
 **Date:** 2026-12-20  
-**Status:** Revised proposal  
+**Status:** Approved  
 **Destination:** `docs/05-quality/project-service-test-strategy.md`
 
 ---

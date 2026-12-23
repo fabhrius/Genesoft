@@ -4,7 +4,7 @@
 **Document:** `task-service-test-strategy.md`  
 **Version:** 0.1  
 **Date:** 2026-12-20  
-**Status:** Initial proposal  
+**Status:** Approved  
 **Destination:** `docs/05-quality/task-service-test-strategy.md`
 
 ---

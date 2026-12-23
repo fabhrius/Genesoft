@@ -4,7 +4,7 @@
 **Document:** `docs/04-specifications/artifact-repository-interface.md`  
 **Version:** 0.1  
 **Date:** 2026-12-20  
-**Status:** Initial proposal
+**Status:** Approved
 
 ---
 

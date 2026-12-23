@@ -2,7 +2,7 @@
 
 **Project:** AI-Software-Development-Team  
 **Document:** `docs/04-specifications/workflow-service-condition-reconciliation-interface-amendment.md`  
-**Version:** 0.1  
+**Version:** 0.2  
 **Date:** 2026-12-23  
 **Status:** Approved  
 **Applies to:** `docs/04-specifications/workflow-service-interface.md` v0.3
@@ -16,6 +16,8 @@ This amendment defines the public contract for reconciling simultaneous progress
 It supplements the WorkflowService interface specification v0.3.
 
 It does not replace the existing interface, alter the approved operational-status transition matrix, or reopen lifecycle decisions WP-01 through WP-17.
+
+Version 0.2 retains the complete contract introduced in v0.1 and explicitly resolves the related implementation clarifications identified in sections 29.1 and 29.5 of the base interface specification.
 
 ## 2. Contract principles
 
@@ -249,9 +251,74 @@ If the transaction fails before commitment, the previous authoritative lifecycle
 
 If the commitment outcome is unknown, the operation must be recoverable through its stable operation identity. Blind retries are prohibited.
 
-## 9. Event integration
+## 9. Event and query integration
 
-The operation must use the existing shared EventPublisher and Transactional Outbox.
+The reconciliation mechanism uses the existing shared EventPublisher, Transactional Outbox, and authoritative query contracts.
+
+No separate event infrastructure or duplicated business ownership is introduced.
+
+### 9.1 Event triggers
+
+The following changes may trigger reconciliation:
+
+- An approval decision changes the set of required pending approvals.
+- An approval request is explicitly cancelled or resolved as obsolete.
+- A blocker is registered.
+- A blocker is resolved.
+- A trusted recovery process identifies a potentially incomplete reconciliation.
+- An authorized operation explicitly requests reevaluation.
+
+Events are notifications that relevant information may have changed. They are not authoritative proof of the current condition.
+
+Event delivery may be duplicated, delayed, or reordered.
+
+Consumers must process events idempotently and request reevaluation using the existing correlation and operation identity mechanisms.
+
+### 9.2 Authoritative condition queries
+
+For every reconciliation, WorkflowService must establish the current relevant condition set through its established contracts:
+
+- Approval information through `ApprovalLifecycleQueryPort`.
+- Blocker evidence through trusted blocker integration contracts.
+- Other relevant lifecycle evidence through the existing evidence query ports.
+
+The triggering event's payload must not replace an authoritative query.
+
+The reconciliation must consider all relevant blocking approvals and project-level blockers, not only the condition identified by the triggering event.
+
+### 9.3 Reconciliation sequence
+
+The logical integration sequence is:
+
+1. Receive a trusted event or authorized reevaluation request.
+2. Validate the trusted execution context and authorization.
+3. Load the current project lifecycle state and lifecycle version.
+4. Query the relevant authoritative approval and blocker conditions.
+5. Validate evidence freshness and consistency.
+6. Evaluate the complete blocking-condition set.
+7. Determine the final operational status.
+8. Apply the reconciliation using the expected lifecycle version and `WorkflowUnitOfWork`.
+9. Persist the final state, reconciliation record, operation outcome, history, idempotency data, and Outbox intent atomically.
+10. Publish the final event through the shared event infrastructure.
+
+The sequence does not imply a global transaction across independent component databases.
+
+### 9.4 Concurrent and reordered events
+
+When concurrent or reordered events trigger reconciliation:
+
+- Each request must independently verify current authoritative conditions.
+- Lifecycle-version concurrency control prevents conflicting commits.
+- A stale request must not overwrite a newer lifecycle state.
+- A rejected stale request may be reevaluated through a new controlled operation.
+- Duplicate events must not create duplicate effective lifecycle changes.
+- A successful no-op must not publish a false status-change event.
+
+The first successful reconciliation from `ACTIVE` establishes the blocking status corresponding to its verified triggering condition. Subsequent reconciliation retains that status while its corresponding condition remains active.
+
+This is a concurrency rule, not an event-priority policy. Event arrival order alone never establishes that an approval or blocker is active or resolved.
+
+### 9.5 Event publication
 
 When the operational status changes, the Outbox may contain one `ProjectOperationalStatusChanged` event describing only:
 
@@ -266,8 +333,6 @@ The event must never describe the internal `ACTIVE` step as a committed state.
 A `LifecycleConditionsReconciled` event may be published to communicate a completed evaluation, including a no-op, if the platform event catalogue requires it.
 
 Event publication must follow the existing at-least-once delivery and idempotent-consumer rules.
-
-No separate event infrastructure is introduced.
 
 ## 10. Idempotency and concurrency
 
@@ -305,7 +370,56 @@ An event, agent recommendation, approval reference, or blocker reference is not 
 
 WorkflowService must not construct trusted context from untrusted request data.
 
-## 13. Compatibility
+## 13. Resolution of base-interface clarifications
+
+This amendment explicitly resolves the following implementation clarifications in section 29 of `workflow-service-interface.md` v0.3.
+
+### 13.1 Section 29.1 — Simultaneous Approval and Blocker Conditions
+
+**Status: Resolved by this amendment and the approved reconciliation design.**
+
+The reconciliation decision rules in Section 6 define the operational-status resolution strategy.
+
+The approved transition matrix remains unchanged.
+
+The intermediate `ACTIVE` state is a logical evaluation step only and is never committed or exposed.
+
+### 13.2 Section 29.5 — Approval and Blocker Reconciliation
+
+**Status: Resolved at the public-contract and integration-strategy level by this amendment.**
+
+Sections 9 and 11 define:
+
+- Event triggers.
+- Authoritative query sources.
+- Reconciliation sequence.
+- Duplicate and reordered event handling.
+- Concurrency control.
+- Evidence consistency requirements.
+- Atomic persistence and final event publication.
+- Failure behavior when authoritative sources are unavailable.
+
+The implementation must use existing component contracts and shared event infrastructure.
+
+No direct cross-component database access or duplicated business ownership is permitted.
+
+Detailed adapter implementation and source-specific evidence consistency mechanisms remain subject to their respective component contracts and implementation design.
+
+### 13.3 Remaining implementation clarifications
+
+This amendment does not resolve unrelated implementation clarifications in section 29, including:
+
+- Conditional prerequisite configuration.
+- Blocker registration and resolution adapter details.
+- Policy migration compatibility algorithms.
+- Lifecycle initialization coordination.
+- History retention.
+- Concrete `WorkflowUnitOfWork` persistence implementation.
+- Operation outcome serialization.
+
+These remain governed by their respective specifications and approved ownership boundaries.
+
+## 14. Compatibility
 
 This amendment supplements WorkflowService interface v0.3.
 
@@ -319,8 +433,13 @@ It does not:
 - Permit intermediate `ACTIVE` publication.
 - Reopen WP-01 through WP-17.
 
-## 14. Version history
+Where section 29.1 or 29.5 of the base interface still describes the reconciliation strategy as pending, this approved amendment takes precedence.
+
+The base interface remains preserved for historical traceability.
+
+## 15. Version history
 
 | Version | Date | Status | Description |
 |---|---|---|---|
-| 0.1 | 2026-12-23 | Approved | Defines the public contract for atomic reconciliation of simultaneous approval and blocker conditions. |
+| 0.1 | 2026-12-23 | Approved | Initial public contract for atomic reconciliation of simultaneous approval and blocker conditions. |
+| 0.2 | 2026-12-23 | Approved | Retains the v0.1 contract and explicitly resolves base-interface clarifications 29.1 and 29.5, including event/query integration strategy. |

@@ -1,7 +1,7 @@
 # WorkflowService Design Amendment
 
 **Document:** `docs/03-architecture/workflow-service-design-amendment.md`  
-**Version:** 0.1  
+**Version:** 0.2  
 **Date:** 2026-12-22  
 **Status:** Approved  
 **Applies to:** `workflow-service-design.md` v0.1
@@ -120,7 +120,7 @@ The following invariants apply:
 
 The simultaneous presence of approval and blocker conditions requires an explicit reconciliation strategy. It must not be resolved by introducing an implicit transition between `WAITING_APPROVAL` and `BLOCKED`.
 
-The precise reconciliation behavior remains an implementation clarification, as described in Section 5.
+The precise reconciliation behavior remains an implementation clarification, as described in Section 8.
 
 ## 4. Lifecycle prerequisites and evidence
 
@@ -210,7 +210,7 @@ A project may return to `ACTIVE` only when all blockers preventing ordinary prog
 
 A task-level blocker does not automatically become a project-level blocker. WorkflowService must evaluate whether the condition actually prevents project-level progression.
 
-The coexistence of a pending blocking approval and an active blocker must be handled through the explicit reconciliation strategy described in Section 5. The implementation must not silently bypass the approved transition matrix.
+The coexistence of a pending blocking approval and an active blocker must be handled through the explicit reconciliation strategy described in Section 8. The implementation must not silently bypass the approved transition matrix.
 
 ### 5.3 PAUSED — WP-12
 
@@ -430,7 +430,9 @@ The lifecycle decisions WP-01 through WP-17 are approved. They must no longer be
 
 However, some implementation details remain open and require resolution during detailed design or implementation.
 
-These include:
+The following list aligns the architectural design with the implementation clarifications identified in Section 29 of `workflow-service-interface.md` v0.3.
+
+These clarifications do not reopen the approved lifecycle decisions.
 
 ### 8.1 Simultaneous approval and blocker conditions
 
@@ -441,11 +443,17 @@ The exact reconciliation strategy when a project has both:
 
 The solution must preserve the approved status transition matrix and must not introduce implicit transitions between `WAITING_APPROVAL` and `BLOCKED`.
 
+The operational representation and resolution sequence must be explicitly defined. Neither approval state nor blocker state may be discarded or treated as resolved merely to permit a status transition.
+
 ### 8.2 Cross-component evidence consistency
 
 The concrete mechanism for verifying evidence freshness and consistency across ApprovalService, ArtifactRepository, validation records, TaskService, and other relevant components.
 
 The solution must preserve component ownership and must not rely on direct database access.
+
+Source-version validation, conditional reads, or version-pinning mechanisms may be considered during detailed design.
+
+The implementation must not claim atomic cross-component consistency where no such transaction exists.
 
 ### 8.3 WorkflowUnitOfWork implementation
 
@@ -453,17 +461,95 @@ The concrete implementation of `WorkflowUnitOfWork`, including its transaction b
 
 The implementation must preserve the atomicity guarantees established by the interface and test strategy without implying a global transaction across independent components.
 
+The internal contract and atomicity requirements are already established by interface v0.3. The remaining work concerns repository composition, transaction lifecycle, and persistence adapter implementation.
+
 ### 8.4 Policy evaluation implementation
 
 The concrete internal representation and evaluation mechanism for mandatory and conditional prerequisites, including how applicable policy versions and configuration are resolved.
 
 This clarification must not change the approved policy ownership or allow agents to waive prerequisites.
 
+The schema, validation, precedence, and activation rules for conditional prerequisite configuration must remain aligned with Configuration Management.
+
 ### 8.5 Recovery coordination details
 
 The concrete coordination protocol for recovery involving WorkflowService, WorkflowCoordinator, Orchestrator, and PlatformLifecycleManager.
 
 The protocol must preserve the recovery ownership boundaries and uncertainty rules established by WP-17.
+
+Recovery coordination must not transfer persistence ownership or permit one component to overwrite another component's recovery state.
+
+### 8.6 Blocker registration and resolution integration
+
+The trusted integration contracts through which authoritative components submit blocker evidence and resolution information must be defined.
+
+The implementation must establish:
+
+- Which authoritative components may report blocker conditions.
+- How the source component identifies the affected project and condition.
+- How evidence references are supplied and validated.
+- How blocker resolution is reported.
+- How duplicate, delayed, contradictory, or unavailable reports are handled.
+- How WorkflowService preserves blocker history and idempotency.
+
+The underlying business state remains owned by the source component.
+
+WorkflowService owns the project-level blocker record and its lifecycle interpretation, but it must not become the owner of the underlying technical or business condition.
+
+Agents may report observations or recommendations, but those reports do not independently establish authoritative blockers.
+
+### 8.7 Policy migration compatibility
+
+The detailed compatibility rules between lifecycle policy versions must be defined.
+
+The implementation must establish how policy versions are compared and how compatibility is evaluated before an authorized migration.
+
+The compatibility result must use the typed contract defined in interface v0.3. The detailed compatibility algorithm, issue catalogue, and policy-version comparison rules remain implementation clarifications.
+
+Migration must fail safely when compatibility cannot be established.
+
+The implementation must preserve the original policy assignment and historical lifecycle decisions if migration is rejected, interrupted, or has an uncertain outcome.
+
+### 8.8 Lifecycle initialization coordination
+
+The exact coordination and recovery flow between ProjectService creation and WorkflowService initialization must be finalized consistently with the existing ownership boundaries.
+
+The design must address:
+
+- Successful project creation followed by successful lifecycle initialization.
+- Project creation followed by failed lifecycle initialization.
+- An uncertain initialization outcome.
+- Duplicate or repeated initialization requests.
+- Recovery when the project exists but its lifecycle state cannot be established.
+- Consistent operation identifiers and traceability across the involved components.
+
+ProjectService remains the owner of project identity and creation. WorkflowService remains the owner of lifecycle initialization and state.
+
+The coordination mechanism must not create a second lifecycle authority or infer successful initialization merely from project existence.
+
+### 8.9 History retention
+
+Lifecycle history retention, archival, and export remain subject to the platform-wide retention policy.
+
+The implementation must align with the platform's retention rules and must preserve the auditability and traceability required by lifecycle operations.
+
+This clarification does not authorize deleting or rewriting lifecycle history as part of ordinary lifecycle processing.
+
+Pagination and filtering behavior must remain consistent with the public history query contract.
+
+### 8.10 Operation outcome serialization
+
+The persistence representation and reconstruction mechanism for the `LifecycleOperationOutcome` union must be defined.
+
+The implementation must preserve:
+
+- The distinction between each supported outcome variant.
+- The information required to reconstruct the public typed result.
+- Compatibility with persisted operation records across application restarts.
+- Explicit representation of unknown or unresolved outcomes.
+- Consistency between the persisted operation outcome and its associated lifecycle state and history.
+
+Serialization must not weaken the typed contract by reducing operation outcomes to unstructured strings or generic objects.
 
 These clarifications do not reopen the approved lifecycle decisions. Their resolution must be documented through the appropriate design, specification, or implementation records.
 
@@ -490,16 +576,17 @@ The WorkflowService documentation set now has:
 - An approved public interface specification v0.3 and its amendments.
 - An approved test strategy v0.2.
 
+The architectural design and interface specification now identify the same principal implementation clarification areas.
+
 The next documentation work should focus on resolving the remaining implementation clarifications when they become necessary for detailed design or implementation.
 
 The original design v0.1 remains preserved for historical traceability. Its lifecycle-related passages must be interpreted in conjunction with this amendment and the approved policy, interface, and test documents.
 
 No lifecycle decision from WP-01 through WP-17 is reopened by this amendment.
 
----
-
 ## 11. Version history
 
 | Version | Date | Status | Description |
 |---|---|---|---|
 | 0.1 | 2026-12-22 | Approved | Initial amendment aligning the WorkflowService architectural design with approved lifecycle decisions WP-01 through WP-17 and identifying remaining implementation clarifications. |
+| 0.2 | 2026-12-22 | Approved | Expanded the implementation clarification catalogue to align with all ten clarification areas identified in WorkflowService interface v0.3. |

@@ -4,7 +4,7 @@
 **Document:** `project-service-design.md`  
 **Version:** 0.1  
 **Date:** 2026-12-20  
-**Status:** Initial design proposal  
+**Status:** Approved  
 **Location:** `docs/03-architecture/project-service-design.md`
 
 ---

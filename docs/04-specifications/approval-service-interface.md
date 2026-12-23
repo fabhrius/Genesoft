@@ -4,7 +4,7 @@
 **Document:** ApprovalService Interface Specification  
 **Version:** 0.1  
 **Date:** 2026-12-20  
-**Status:** Initial specification proposal  
+**Status:** Approved  
 **Destination:** `docs/04-specifications/approval-service-interface.md`
 
 ---

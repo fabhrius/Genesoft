@@ -4,7 +4,7 @@
 **Document:** `project-service-interface.md`  
 **Version:** 0.2  
 **Date:** 2026-12-20  
-**Status:** Revised specification proposal  
+**Status:** Approved  
 **Location:** `docs/04-specifications/project-service-interface.md`
 
 ---

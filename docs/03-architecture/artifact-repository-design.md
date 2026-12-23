@@ -4,7 +4,7 @@
 **Document:** `docs/03-architecture/artifact-repository-design.md`  
 **Version:** 0.1  
 **Date:** 2026-12-20  
-**Status:** Initial proposal
+**Status:** Approved
 
 ---
 

@@ -2,8 +2,8 @@
 
 **Project:** AI-Software-Development-Team  
 **Document:** WorkflowService Interface Specification  
-**Version:** 0.1  
-**Date:** 2026-12-21  
+**Version:** 0.2  
+**Date:** 2026-12-22  
 **Status:** Approved  
 **Destination:** `docs/04-specifications/workflow-service-interface.md`
 
@@ -11,53 +11,36 @@
 
 ## 1. Purpose
 
-This document defines the public interfaces, internal contracts, data structures, operation semantics, persistence interfaces, and error handling requirements of the `WorkflowService` component.
+This document defines the consolidated public interfaces, internal contracts, data structures, operation semantics, persistence interfaces, dependency boundaries, and error-handling requirements of the `WorkflowService` component.
 
-It translates the responsibilities established in:
+It incorporates the approved decisions from:
 
 - `docs/03-architecture/workflow-service-design.md`
-- `docs/03-architecture/workflow-coordinator-design.md`
-- `docs/04-specifications/workflow-coordinator-interface.md`
-- `docs/03-architecture/project-service-design.md`
-- `docs/04-specifications/project-service-interface.md`
-- `docs/03-architecture/task-service-design.md`
-- `docs/04-specifications/task-service-interface.md`
+- `docs/03-architecture/workflow-service-lifecycle-policies.md`
+- `docs/03-architecture/workflow-service-lifecycle-policies-amendment.md`
+- `docs/04-specifications/workflow-service-interface-amendment.md`
+- `docs/04-specifications/workflow-service-lifecycle-policy-interface-amendment.md`
 
-into implementation-oriented contracts.
+The two interface amendments remain in the repository as historical decision records. Their applicable requirements are fully incorporated into this consolidated specification.
 
-WorkflowService is the authoritative application service for project lifecycle state.
+WorkflowService is the sole authoritative owner of project lifecycle state.
 
 It owns:
 
-- Project lifecycle phase.
-- Project operational status.
-- Lifecycle initialization.
-- Lifecycle transition validation.
+- Project lifecycle phase and operational status.
+- Lifecycle initialization and policy assignment.
+- Lifecycle transition validation and application.
 - Phase-specific prerequisite evaluation.
+- Lifecycle evidence evaluation and snapshot references.
+- Project-level lifecycle blockers.
 - Cross-dimensional lifecycle invariants.
-- Lifecycle versioning.
-- Lifecycle history.
-- Lifecycle operation records.
-- Lifecycle domain events.
+- Lifecycle versioning and history.
+- Lifecycle operation records and idempotency.
+- Controlled lifecycle corrections.
+- Explicit lifecycle policy migration.
+- Lifecycle recovery within its own persistence boundary.
 
-The specification establishes:
-
-1. Public WorkflowService operations.
-2. Lifecycle enumerations and state snapshots.
-3. Initialization contracts.
-4. Transition request and result contracts.
-5. Transition evaluation contracts.
-6. Prerequisite evidence contracts.
-7. Lifecycle history contracts.
-8. Operation identity and idempotency.
-9. Repository interfaces.
-10. Dependencies on other application components.
-11. Event integration.
-12. Recovery and consistency requirements.
-13. Error definitions.
-14. Testing and architectural constraints.
-
-The specification is intended for an initial Python implementation using SQLite, while preserving the platform's dependency inversion and component ownership principles.
+This specification is the authoritative implementation contract for WorkflowService.
 
 ## 2. Design Principles
 
@@ -65,21 +48,22 @@ The contracts follow these principles:
 
 1. **Single ownership:** WorkflowService is the sole authoritative owner of project lifecycle state.
 2. **Explicit contracts:** Every public operation has defined inputs, outputs, and semantics.
-3. **Immutability:** Public contract objects are immutable.
-4. **Independent dimensions:** Project phase and operational status are represented independently.
+3. **Immutability:** Public data contracts and historical records are immutable.
+4. **Independent dimensions:** Project phase and operational status are independent lifecycle dimensions.
 5. **Business-rule ownership:** Lifecycle transition policies belong to WorkflowService.
 6. **No duplicated authority:** Other components must not maintain competing lifecycle state or transition rules.
-7. **Authorization separation:** The Orchestrator remains responsible for effective authorization.
-8. **Optimistic concurrency:** Lifecycle updates require an expected lifecycle version.
+7. **Authorization separation:** Orchestrator remains responsible for effective authorization.
+8. **Optimistic concurrency:** Lifecycle mutations require an expected lifecycle version.
 9. **Idempotency:** Side-effecting operations support safe duplicate-request handling.
-10. **Traceability:** Operations preserve project, actor, correlation, causation, and operation references.
+10. **Traceability:** Operations preserve project, actor, correlation, causation, policy, evidence, and operation references.
 11. **Explicit outcomes:** Success, rejection, known failure, and uncertain outcome are distinguishable.
-12. **No implicit success:** Missing or uncertain evidence is never treated as satisfaction of a prerequisite.
-13. **Transactional consistency:** Lifecycle state, history, operation records, and publication intent are persisted consistently.
+12. **No implicit success:** Missing, stale, unavailable, inconsistent, or unknown evidence is never treated as satisfaction.
+13. **Transactional consistency:** Local lifecycle state, history, operation records, and publication intent are persisted consistently.
 14. **Recoverability:** Incomplete operations remain inspectable after restart.
 15. **Dependency inversion:** Application contracts do not expose infrastructure-specific details.
 16. **No global transaction:** Cross-component operations do not assume a distributed transaction.
-17. **Contract evolution:** Incompatible public contract changes require a new contract version.
+17. **Versioned policies:** Historical lifecycle decisions retain the policy version that governed them.
+18. **Controlled exceptions:** Corrections and policy migrations are explicit, authorized, auditable operations.
 
 ## 3. Contract Conventions
 
@@ -87,9 +71,7 @@ The contracts follow these principles:
 
 The examples use Python 3.11+ type annotations.
 
-Contracts are conceptual Python interfaces and data structures.
-
-The implementation may use a validation library or equivalent structures, provided that the documented semantics and invariants are preserved.
+Contracts are conceptual Python interfaces and data structures. Implementation may use a validation library or equivalent structures, provided documented semantics and invariants are preserved.
 
 ### 3.2 Immutability
 
@@ -105,7 +87,7 @@ A frozen dataclass containing a mutable dictionary is not sufficient to guarante
 
 ### 3.3 Identifiers
 
-Identifiers are opaque strings unless a more specific type is established by an existing platform contract.
+Identifiers are opaque strings unless a more specific platform contract exists.
 
 Relevant identifiers include:
 
@@ -117,8 +99,9 @@ Relevant identifiers include:
 - `causation_id`
 - `event_id`
 - `history_record_id`
-
-Identifiers must not be generated independently by multiple components for the same logical operation.
+- `policy_id`
+- `evidence_snapshot_id`
+- `blocker_id`
 
 The component responsible for initiating an operation establishes its operation identity and propagates it through the authorized application path.
 
@@ -128,42 +111,53 @@ Timestamps use timezone-aware UTC `datetime` values.
 
 Naive timestamps must be rejected at contract boundaries.
 
-### 3.5 Optional Values
+### 3.5 Optional and Unknown Values
 
-`None` must represent explicitly absent information.
+`None` represents explicitly absent information.
 
-It must not be used to represent an unknown or unavailable outcome when that distinction is important.
+It must not represent an unknown or unavailable outcome when that distinction is important.
 
-Unknown, unavailable, and unsatisfied conditions must have explicit representations.
+Unknown, unavailable, unsatisfied, and inapplicable conditions require explicit representations.
 
 ### 3.6 Error Representation
 
-Errors must use the established platform error contract.
-
-The examples use a conceptual `PlatformError` reference where appropriate.
+Errors use the established platform error contract.
 
 WorkflowService-specific error codes are defined in section 18.
 
 ### 3.7 Authorization Context
 
-Public business requests must not establish their own authorization by supplying arbitrary actor information.
+Business requests must not establish their own authorization by supplying arbitrary actor information.
 
-The authenticated actor and authorization context are supplied through trusted application execution context.
+Authenticated actor identity and effective authorization information are supplied through trusted platform execution context.
 
-The exact shared platform context type must be reused where already defined.
+### 3.8 Request Metadata and Trusted Context
 
-This specification does not introduce a competing authorization contract.
+WorkflowService operations use two distinct information sources.
+
+**Request metadata** belongs to the operation request or associated operation record. Depending on the operation, it includes:
+
+- `operation_id`
+- `correlation_id`
+- `causation_id`
+- `expected_version`
+- `idempotency_key`
+
+These values are not authorization credentials.
+
+**Trusted execution context** is supplied by the trusted platform boundary. It carries authenticated actor identity and effective authorization information established by Orchestrator and the platform's trusted execution infrastructure.
+
+WorkflowService must not construct or trust this context from arbitrary request fields.
+
+The two structures must not duplicate the same fields merely to make them available through multiple access paths.
+
+For state-changing operations, operation identity and correlation identity are mandatory. Expected lifecycle version is mandatory for ordinary transitions, correction, and policy migration. Initialization follows its own concurrency semantics.
 
 ## 4. Enumerations
 
 ### 4.1 ProjectPhase
 
-Represents the project's authoritative development lifecycle phase.
-
 ```python
-from enum import Enum
-
-
 class ProjectPhase(str, Enum):
     INITIATION = "INITIATION"
     REQUIREMENTS = "REQUIREMENTS"
@@ -173,13 +167,7 @@ class ProjectPhase(str, Enum):
     DELIVERY = "DELIVERY"
 ```
 
-These values correspond to the established project lifecycle.
-
-The enumeration defines supported values, not the permitted transition graph.
-
 ### 4.2 ProjectOperationalStatus
-
-Represents the project's authoritative operational condition.
 
 ```python
 class ProjectOperationalStatus(str, Enum):
@@ -191,13 +179,7 @@ class ProjectOperationalStatus(str, Enum):
     CANCELLED = "CANCELLED"
 ```
 
-These values correspond to the established operational statuses.
-
-The enumeration does not imply that every status can transition to every other status.
-
 ### 4.3 LifecycleDimension
-
-Identifies which lifecycle dimension is being evaluated or changed.
 
 ```python
 class LifecycleDimension(str, Enum):
@@ -205,11 +187,7 @@ class LifecycleDimension(str, Enum):
     OPERATIONAL_STATUS = "OPERATIONAL_STATUS"
 ```
 
-The two dimensions have independent transition policies.
-
 ### 4.4 LifecycleOperationStatus
-
-Represents the outcome of a lifecycle operation.
 
 ```python
 class LifecycleOperationStatus(str, Enum):
@@ -219,22 +197,9 @@ class LifecycleOperationStatus(str, Enum):
     UNKNOWN = "UNKNOWN"
 ```
 
-Semantics:
-
-| Status | Meaning |
-|---|---|
-| SUCCESS | The operation completed and its outcome is known. |
-| REJECTED | The request was not accepted because of a business, contract, concurrency, or authorization-context validation condition. |
-| FAILED | The operation failed with a known outcome. |
-| UNKNOWN | The final outcome cannot currently be established. |
-
-`UNKNOWN` must never be interpreted as failure.
-
-A technical timeout does not establish that a persistence operation was rolled back.
+`UNKNOWN` must never be interpreted as failure or rollback.
 
 ### 4.5 LifecycleEvaluationStatus
-
-Represents the result of evaluating a proposed transition without applying it.
 
 ```python
 class LifecycleEvaluationStatus(str, Enum):
@@ -246,13 +211,9 @@ class LifecycleEvaluationStatus(str, Enum):
     UNKNOWN = "UNKNOWN"
 ```
 
-The evaluation result is informational.
-
-It does not reserve the current state or authorize a later transition.
+Evaluation does not reserve lifecycle state or authorize a later transition.
 
 ### 4.6 PrerequisiteStatus
-
-Represents the outcome of evaluating one prerequisite.
 
 ```python
 class PrerequisiteStatus(str, Enum):
@@ -263,9 +224,57 @@ class PrerequisiteStatus(str, Enum):
     UNKNOWN = "UNKNOWN"
 ```
 
-### 4.7 LifecycleOperationState
+### 4.7 PrerequisiteRequirementType
 
-Represents the persisted processing state of an operation.
+```python
+class PrerequisiteRequirementType(str, Enum):
+    MANDATORY = "MANDATORY"
+    CONDITIONAL = "CONDITIONAL"
+```
+
+### 4.8 PrerequisiteApplicability
+
+```python
+class PrerequisiteApplicability(str, Enum):
+    REQUIRED = "REQUIRED"
+    NOT_APPLICABLE = "NOT_APPLICABLE"
+    UNKNOWN = "UNKNOWN"
+```
+
+`UNKNOWN` must not be interpreted as `NOT_APPLICABLE`.
+
+### 4.9 LifecyclePolicyStatus
+
+```python
+class LifecyclePolicyStatus(str, Enum):
+    DRAFT = "DRAFT"
+    APPROVED = "APPROVED"
+    ACTIVE = "ACTIVE"
+    SUPERSEDED = "SUPERSEDED"
+    RETIRED = "RETIRED"
+```
+
+Semantics:
+
+| Status | Meaning |
+|---|---|
+| DRAFT | Policy is being prepared and cannot govern transitions. |
+| APPROVED | Policy has received the required approval but is not necessarily active. |
+| ACTIVE | Policy version may be assigned according to activation rules. |
+| SUPERSEDED | A newer policy version has replaced it for new assignments. |
+| RETIRED | Policy is unavailable for new assignments. Historical references remain valid. |
+
+A project already assigned to a policy version retains that assignment even when the version later becomes SUPERSEDED or RETIRED.
+
+### 4.10 LifecycleBlockerStatus
+
+```python
+class LifecycleBlockerStatus(str, Enum):
+    ACTIVE = "ACTIVE"
+    RESOLVED = "RESOLVED"
+```
+
+### 4.11 LifecycleOperationState
 
 ```python
 class LifecycleOperationState(str, Enum):
@@ -278,11 +287,7 @@ class LifecycleOperationState(str, Enum):
     UNKNOWN = "UNKNOWN"
 ```
 
-This enumeration is internal operation tracking.
-
-It is not a replacement for the public operation result.
-
-### 4.8 LifecycleHistoryRecordType
+### 4.12 LifecycleHistoryRecordType
 
 ```python
 class LifecycleHistoryRecordType(str, Enum):
@@ -290,25 +295,44 @@ class LifecycleHistoryRecordType(str, Enum):
     PHASE_CHANGED = "PHASE_CHANGED"
     STATUS_CHANGED = "STATUS_CHANGED"
     CONTROLLED_CORRECTION = "CONTROLLED_CORRECTION"
+    POLICY_MIGRATED = "POLICY_MIGRATED"
 ```
-
-History record types identify effective lifecycle changes.
-
-A rejected request does not create a successful transition history record.
-
-Operational diagnostics may separately record rejected requests where required.
 
 ## 5. Core Data Contracts
 
-### 5.1 WorkflowStateSnapshot
+### 5.1 LifecyclePolicyReference
 
-Represents the authoritative current lifecycle state of a project.
+Identifies one immutable lifecycle policy definition.
 
 ```python
-from dataclasses import dataclass
-from datetime import datetime
+@dataclass(frozen=True)
+class LifecyclePolicyReference:
+    policy_id: str
+    policy_version: str
+```
 
+The reference is not an authorization capability.
 
+### 5.2 LifecyclePolicyAssignment
+
+```python
+@dataclass(frozen=True)
+class LifecyclePolicyAssignment:
+    project_id: str
+    policy_reference: LifecyclePolicyReference
+    assigned_at: datetime
+    assignment_operation_id: str
+```
+
+Every initialized project must have exactly one effective lifecycle policy assignment.
+
+Ordinary lifecycle operations cannot change the assignment. Policy migration is required.
+
+### 5.3 WorkflowStateSnapshot
+
+Represents the authoritative current lifecycle state.
+
+```python
 @dataclass(frozen=True)
 class WorkflowStateSnapshot:
     project_id: str
@@ -318,6 +342,8 @@ class WorkflowStateSnapshot:
 
     version: int
 
+    policy_reference: LifecyclePolicyReference
+
     created_at: datetime
     updated_at: datetime
 ```
@@ -326,27 +352,15 @@ Invariants:
 
 1. `project_id` is non-empty.
 2. `version` is a positive integer.
-3. `created_at` and `updated_at` are timezone-aware UTC timestamps.
+3. Timestamps are timezone-aware UTC values.
 4. `updated_at` must not precede `created_at`.
-5. The phase and operational status must be valid enumeration values.
-6. The combination must satisfy the lifecycle invariants applicable to the persisted state.
+5. Phase and operational status are valid enumeration values.
+6. The phase/status combination satisfies applicable lifecycle invariants.
+7. The policy reference identifies the policy assigned to the project.
 
-The snapshot deliberately excludes:
+The snapshot deliberately excludes project administration, task state, approval state, artifact state, agent invocation state, technical execution state, and platform lifecycle state. Those values belong to their respective authoritative components.
 
-- Project name and description.
-- Project administrative version.
-- Task state.
-- Approval state.
-- Artifact state.
-- Agent invocation state.
-- Technical execution state.
-- Platform lifecycle state.
-
-Those values belong to their respective authoritative components.
-
-### 5.2 WorkflowStateReference
-
-A compact reference to a particular lifecycle state.
+### 5.4 WorkflowStateReference
 
 ```python
 @dataclass(frozen=True)
@@ -355,17 +369,9 @@ class WorkflowStateReference:
     version: int
 ```
 
-Used for causal references and operation tracking.
-
-It does not replace the complete state snapshot.
-
-### 5.3 LifecycleValue
-
-A typed representation of a lifecycle value.
+### 5.5 LifecycleValue
 
 ```python
-from typing import TypeAlias
-
 LifecycleValue: TypeAlias = (
     ProjectPhase | ProjectOperationalStatus
 )
@@ -373,600 +379,101 @@ LifecycleValue: TypeAlias = (
 
 The dimension determines which enumeration is valid.
 
-A PHASE operation must use a `ProjectPhase`.
-
-An OPERATIONAL_STATUS operation must use a `ProjectOperationalStatus`.
-
-The implementation must validate this relationship explicitly.
-
-### 5.4 LifecycleTransition
-
-Represents the effective change between two lifecycle values.
+### 5.6 LifecycleTransition
 
 ```python
 @dataclass(frozen=True)
 class LifecycleTransition:
     dimension: LifecycleDimension
-
     previous_value: LifecycleValue
     new_value: LifecycleValue
 ```
 
-Invariants:
+Both values must belong to the enumeration associated with the dimension. Previous and new values must differ.
 
-- Both values must belong to the enumeration associated with `dimension`.
-- Previous and new values must differ.
-- A no-op is not represented as an effective transition.
+## 6. Lifecycle Transition Policies
 
-## 6. Trusted Operation Context
+### 6.1 Phase Transition Matrix
 
-### 6.1 Purpose
+Ordinary phase progression is strictly sequential:
 
-Lifecycle operations require trusted information about their execution context.
-
-The context must be supplied through the authorized application path.
-
-It must not be constructed from arbitrary agent-provided identity fields.
-
-
-### 6.2 Separation of Request Metadata and Trusted Context
-
-WorkflowService operations use two distinct information sources.
-
-**A. Request metadata**
-
-The request carries operation-specific information required to identify and process the requested operation.
-
-Depending on the operation, this includes:
-
-- `operation_id`
-- `correlation_id`
-- `causation_id`
-- `expected_version`
-- `idempotency_key`
-
-These values belong to the operation request or its associated operation record.
-
-They are not authorization credentials.
-
-**B. Trusted execution context**
-
-The `TrustedExecutionContext` is supplied by the trusted platform boundary.
-
-It carries authenticated actor identity and effective authorization information established by the Orchestrator and the platform's trusted execution infrastructure.
-
-It may also carry shared tracing information according to the established platform contract.
-
-WorkflowService must not construct or trust this context from arbitrary request fields.
-
-The `TrustedExecutionContext` is not a replacement for operation-specific request metadata.
-
-The two structures have different responsibilities and must not duplicate the same fields merely to make them available through multiple access paths.
-
-### 6.3 Operation Metadata Requirements
-
-For state-changing operations:
-
-- `operation_id` is mandatory.
-- `correlation_id` is mandatory.
-- `expected_version` is mandatory for ordinary lifecycle transitions.
-- `idempotency_key` is required where the operation contract defines idempotency-key handling.
-- `causation_id` is optional when there is no preceding operation or event.
-
-Initialization has its own concurrency semantics and does not require an existing lifecycle version.
-
-For non-mutating transition evaluation, `expected_version` identifies the lifecycle snapshot being evaluated.
-
-The request contract is the authoritative source for these operation-specific values.
-
-### 6.4 Request and Trusted Context Validation
-
-WorkflowService must validate request metadata, including:
-
-- Missing operation identity where required.
-- Invalid correlation identity.
-- Invalid expected version.
-- Malformed idempotency key.
-- Missing or invalid required request fields.
-
-It must also validate that a trusted execution context has been supplied where the operation requires one.
-
-The trusted execution context must originate from the established platform boundary.
-
-WorkflowService must not accept actor identity, authorization decisions, or equivalent security claims merely because they appear in a request payload.
-
-A supplied operation identity does not grant authorization.
-
-A valid request does not establish that the requesting actor is authorized.
-
-
-## 7. Initialization Contracts
-
-### 7.1 LifecycleInitializationRequest
-
-Initializes lifecycle state for an existing project.
-
-```python
-@dataclass(frozen=True)
-class LifecycleInitializationRequest:
-    project_id: str
-    operation_id: str
-
-    correlation_id: str
-    causation_id: str | None = None
-
-    idempotency_key: str | None = None
+```text
+INITIATION
+    |
+    v
+REQUIREMENTS
+    |
+    v
+ARCHITECTURE
+    |
+    v
+IMPLEMENTATION
+    |
+    v
+VALIDATION
+    |
+    v
+DELIVERY
 ```
 
-The request deliberately does not allow the caller to choose arbitrary initial phase and status values.
+Ordinary backward transitions, repeated phase entry, and skipped phases are prohibited.
 
-Initial values must be established through the approved lifecycle initialization policy.
+An error discovered in a later phase does not cause an automatic return to an earlier phase. Affected artifacts must be corrected through controlled artifact revision, versioning, approval, and relevant revalidation procedures while the project remains in its current phase.
 
-This prevents WorkflowCoordinator or an agent from creating an invalid initial lifecycle state.
+A future exception mechanism requires a separately approved policy and explicit authorization.
 
-### 7.2 LifecycleInitializationPolicy
+### 6.2 Operational-Status Transition Matrix
 
-Defines the initial lifecycle values and their initialization conditions.
-
-```python
-@dataclass(frozen=True)
-class LifecycleInitializationDecision:
-    initial_phase: ProjectPhase
-    initial_status: ProjectOperationalStatus
-
-    policy_version: str
-```
-
-```python
-class LifecycleInitializationPolicy(Protocol):
-
-    def evaluate_initialization(
-        self,
-        project_id: str,
-        context: "TrustedExecutionContext"
-    ) -> LifecycleInitializationDecision:
-        ...
-```
-
-The policy must not persist state.
-
-The initial values and policy version must be explicitly approved before implementation.
-
-This specification does not silently establish the initial phase or status.
-
-### 7.3 LifecycleInitializationResult
-
-```python
-@dataclass(frozen=True)
-class LifecycleInitializationResult:
-    status: LifecycleOperationStatus
-
-    operation_id: str
-
-    workflow_state: WorkflowStateSnapshot | None
-
-    error: PlatformError | None
-```
-
-Result semantics:
-
-- SUCCESS: initial state is committed and available.
-- REJECTED: initialization was not accepted.
-- FAILED: initialization failed with a known non-committed outcome.
-- UNKNOWN: initialization outcome cannot currently be established.
-
-A duplicate initialization request must not create a second initial state or duplicate history record.
-
-### 7.4 Initialization Invariants
-
-Initialization must:
-
-1. Verify that the project exists through the established project-query boundary.
-2. Reject duplicate initialization.
-3. Resolve initial values through the approved initialization policy.
-4. Validate the initial state combination.
-5. Create lifecycle state at version 1.
-6. Create an immutable INITIALIZED history record.
-7. Persist the operation identity.
-8. Persist event publication intent through the common EventPublisher infrastructure.
-9. Commit the operation consistently.
-
-Project creation itself remains owned by ProjectService.
-
-WorkflowService must not create project records.
-
-Before initialization proceeds, WorkflowService must call the read-only `ProjectExistenceQueryPort`.
-
-The result must be interpreted as follows:
-
-**EXISTS**
-
-Initialization may continue to lifecycle policy validation and the remaining initialization checks.
-
-**NOT_FOUND**
-
-Initialization must be rejected with `PROJECT_NOT_FOUND`.
-
-No lifecycle state, initialization history, or successful initialization event may be created.
-
-**UNAVAILABLE**
-
-Initialization must not proceed.
-
-WorkflowService must return or propagate a structured dependency failure according to the established service error convention.
-
-It must not classify the project as nonexistent.
-
-**INCONSISTENT**
-
-Initialization must not proceed.
-
-WorkflowService must report the inconsistency and preserve sufficient diagnostic information for investigation.
-
-It must not create lifecycle state based on an indeterminate project identity.
-
-An unavailable dependency must never be translated into a confirmed negative project-existence result.
-
-### 7.5 WorkflowService Initialization Operation
-
-```python
-class WorkflowService(Protocol):
-
-    def initialize_workflow(
-        self,
-        request: LifecycleInitializationRequest,
-        context: "TrustedExecutionContext"
-    ) -> LifecycleInitializationResult:
-        ...
-```
-
-The operation must be idempotent according to its defined operation identity.
-
-If the project already has initialized lifecycle state, the operation must return a controlled duplicate or existing-state outcome without creating another initial state.
-
-## 8. Lifecycle Retrieval Contracts
-
-### 8.1 GetWorkflowStateRequest
-
-```python
-@dataclass(frozen=True)
-class GetWorkflowStateRequest:
-    project_id: str
-```
-
-### 8.2 WorkflowStateQueryResult
-
-```python
-@dataclass(frozen=True)
-class WorkflowStateQueryResult:
-    workflow_state: WorkflowStateSnapshot | None
-    error: PlatformError | None
-```
-
-Semantics:
-
-- A known initialized project returns its snapshot.
-- A project without initialized lifecycle state returns an explicit lifecycle-not-initialized result.
-- A nonexistent project returns a project-not-found result.
-- A persistence or consistency problem returns a structured error.
-
-The service must not fabricate a default state.
-
-### 8.3 Public Query Operation
-
-```python
-class WorkflowService(Protocol):
-
-    def get_workflow_state(
-        self,
-        project_id: str
-    ) -> WorkflowStateQueryResult:
-        ...
-```
-
-The operation must return an explicit query result.
-
-It must not fabricate a default lifecycle state or use an exception-free default snapshot to represent an absent lifecycle record.
-
-The result must distinguish the following outcomes:
-
-| Condition | Result |
+| Current status | Permitted target statuses |
 |---|---|
-| Project exists and lifecycle is initialized | Snapshot present, no error |
-| Project exists but lifecycle is not initialized | Snapshot absent, `WORKFLOW_NOT_INITIALIZED` |
-| Project does not exist | Snapshot absent, `PROJECT_NOT_FOUND` |
-| Persistence or consistency failure | Snapshot absent, corresponding structured error |
-| Dependency unavailable when required | Snapshot absent, corresponding dependency error |
+| ACTIVE | WAITING_APPROVAL, BLOCKED, PAUSED, COMPLETED, CANCELLED |
+| WAITING_APPROVAL | ACTIVE, BLOCKED, PAUSED, CANCELLED |
+| BLOCKED | ACTIVE, PAUSED, CANCELLED |
+| PAUSED | ACTIVE, CANCELLED |
+| COMPLETED | None |
+| CANCELLED | None |
 
-The service must not return a partially populated snapshot as a substitute for an error.
+The matrix defines permitted candidates, not automatic authorization.
 
-The `WorkflowStateQueryResult` defined in Section 8.2 is the authoritative result contract.
+Every transition must also satisfy applicable business conditions, evidence requirements, cross-dimensional invariants, and trusted authorization requirements.
 
-Consumers must explicitly inspect the query result before using lifecycle state.
+Direct ordinary transitions between `WAITING_APPROVAL` and `BLOCKED` are prohibited in both directions.
 
-In particular:
+### 6.3 Terminal Statuses
 
-- WorkflowCoordinator must not interpret an absent snapshot as an initial lifecycle state.
-- TaskService must not infer lifecycle eligibility when lifecycle state is unavailable.
-- Recovery procedures must distinguish an uninitialized workflow from an unavailable or inconsistent persistence state.
-- An error must not be silently converted into a default lifecycle snapshot.
+`COMPLETED` and `CANCELLED` are terminal through ordinary operations.
 
-The exact exception adaptation, if required by an implementation convention, belongs to the application-service adapter. It must preserve the semantic distinctions established by this result contract.
+Ordinary phase and status transition operations must reject changes from either terminal status.
 
+Exceptional correction is possible only through the controlled correction contract in section 15, with stricter authorization and audit requirements.
 
+### 6.4 Cross-Dimensional Invariants
 
-## 9. Transition Request Contracts
+The invariant validator must enforce:
 
-### 9.1 LifecycleTransitionRequest
+- `WAITING_APPROVAL` requires at least one pending approval that actually blocks workflow progression.
+- `BLOCKED` requires at least one active, verified blocker.
+- `PAUSED` prevents initiation of new ordinary workflow activities.
+- `COMPLETED` requires phase `DELIVERY` and satisfaction of all completion conditions.
+- `CANCELLED` prohibits ordinary workflow progression.
 
-Defines the common information required for a lifecycle transition.
+A task-level blocker does not automatically imply a project-level blocker.
 
-```python
-@dataclass(frozen=True)
-class LifecycleTransitionRequest:
-    project_id: str
+A paused or cancelled project does not imply that technical executions have terminated.
 
-    expected_version: int
-
-    reason: str
-
-    operation_id: str
-    correlation_id: str
-    causation_id: str | None = None
-
-    idempotency_key: str | None = None
-```
-
-Invariants:
-
-- `project_id` must be non-empty.
-- `expected_version` must be positive.
-- `reason` must be non-empty and bounded in length.
-- `operation_id` must be non-empty.
-- `correlation_id` must be non-empty.
-
-The reason provides business context.
-
-It is not an authorization credential.
-
-### 9.2 PhaseTransitionRequest
-
-```python
-@dataclass(frozen=True)
-class PhaseTransitionRequest:
-    project_id: str
-
-    target_phase: ProjectPhase
-
-    expected_version: int
-
-    reason: str
-
-    operation_id: str
-    correlation_id: str
-    causation_id: str | None = None
-
-    idempotency_key: str | None = None
-```
-
-### 9.3 OperationalStatusTransitionRequest
-
-```python
-@dataclass(frozen=True)
-class OperationalStatusTransitionRequest:
-    project_id: str
-
-    target_status: ProjectOperationalStatus
-
-    expected_version: int
-
-    reason: str
-
-    operation_id: str
-    correlation_id: str
-    causation_id: str | None = None
-
-    idempotency_key: str | None = None
-```
-
-### 9.4 Transition Request Semantics
-
-The target value must belong to the correct lifecycle dimension.
-
-The expected version must match the current persisted lifecycle version.
-
-The transition must be validated against the current authoritative state.
-
-The service must evaluate all applicable:
-
-- Transition policies.
-- Phase-specific prerequisites.
-- Cross-dimensional invariants.
-- Terminal-state restrictions.
-- Required external evidence.
-
-A successful transition must be committed atomically.
-
-## 10. Transition Evaluation Contracts
-
-### 10.1 Purpose
-
-WorkflowCoordinator may need to evaluate whether a transition appears eligible before deciding to request it.
-
-WorkflowService therefore provides a non-mutating transition evaluation capability.
-
-Evaluation is not a reservation and does not guarantee that a subsequent application operation will succeed.
-
-### 10.2 LifecycleTransitionEvaluationRequest
-
-```python
-@dataclass(frozen=True)
-class LifecycleTransitionEvaluationRequest:
-    project_id: str
-
-    dimension: LifecycleDimension
-    target_value: LifecycleValue
-
-    expected_version: int
-
-    reason: str
-```
-
-The expected version identifies the lifecycle state against which evaluation is performed.
-
-### 10.3 PrerequisiteEvaluation
-
-```python
-@dataclass(frozen=True)
-class PrerequisiteEvaluation:
-    prerequisite_code: str
-
-    status: PrerequisiteStatus
-
-    description: str
-
-    evidence_reference: str | None
-
-    evaluated_at: datetime
-```
-
-`prerequisite_code` is a stable identifier for the applicable business condition.
-
-`evidence_reference` identifies authoritative supporting information where available.
-
-Sensitive information and secret values must never be embedded in this contract.
-
-### 10.4 LifecycleTransitionEvaluationResult
-
-```python
-@dataclass(frozen=True)
-class LifecycleTransitionEvaluationResult:
-    status: LifecycleEvaluationStatus
-
-    project_id: str
-
-    dimension: LifecycleDimension
-    target_value: LifecycleValue
-
-    evaluated_version: int
-
-    prerequisites: tuple[PrerequisiteEvaluation, ...]
-
-    evaluated_at: datetime
-
-    error: PlatformError | None
-```
-
-Semantics:
-
-- PERMITTED: all known business conditions are satisfied.
-- NOT_PERMITTED: the transition violates an explicit transition rule.
-- PREREQUISITE_UNSATISFIED: one or more required conditions are not satisfied.
-- PREREQUISITE_UNAVAILABLE: required information could not be obtained.
-- STATE_INCONSISTENT: lifecycle state or supporting evidence is inconsistent.
-- UNKNOWN: the evaluation outcome cannot be established.
-
-An evaluation result must not be reused as proof that the transition is still permitted.
-
-### 10.5 Evaluation Operation
-
-```python
-class WorkflowService(Protocol):
-
-    def evaluate_transition(
-        self,
-        request: LifecycleTransitionEvaluationRequest,
-        context: "TrustedExecutionContext"
-    ) -> LifecycleTransitionEvaluationResult:
-        ...
-```
-
-The operation must not:
-
-- Change lifecycle state.
-- Increment lifecycle version.
-- Create transition history.
-- Publish a successful state-change event.
-- Reserve the lifecycle state.
-
-Diagnostic evaluation records may be retained separately if explicitly required.
-
-## 11. Transition Operation Results
-
-### 11.1 LifecycleTransitionResult
-
-```python
-@dataclass(frozen=True)
-class LifecycleTransitionResult:
-    status: LifecycleOperationStatus
-
-    operation_id: str
-
-    workflow_state: WorkflowStateSnapshot | None
-
-    transition: LifecycleTransition | None
-
-    error: PlatformError | None
-```
-
-### 11.2 Result Consistency
-
-| Status | Snapshot | Transition | Error | Meaning |
-|---|---|---|---|---|
-| SUCCESS | Present | Present or None for valid no-op | None | Operation completed with known outcome. |
-| REJECTED | Optional | None | Present | Request was not accepted. |
-| FAILED | Optional | None | Present | Operation failed with known outcome. |
-| UNKNOWN | Optional | Optional | Present or None | Final outcome cannot currently be established. |
-
-A successful no-op may return the existing snapshot with no transition.
-
-A rejected or failed request must not return a fabricated snapshot as though the requested transition occurred.
-
-An UNKNOWN result must not be interpreted as a rollback.
-
-### 11.3 Public Transition Operations
-
-```python
-class WorkflowService(Protocol):
-
-    def request_phase_transition(
-        self,
-        request: PhaseTransitionRequest,
-        context: "TrustedExecutionContext"
-    ) -> LifecycleTransitionResult:
-        ...
-
-    def request_status_transition(
-        self,
-        request: OperationalStatusTransitionRequest,
-        context: "TrustedExecutionContext"
-    ) -> LifecycleTransitionResult:
-        ...
-```
-
-The method names preserve the conceptual operations already referenced by WorkflowCoordinator.
-
-Their complete request and result contracts are now defined by this specification.
-
-## 12. Transition Policy Contracts
-
-### 12.1 PhaseTransitionPolicy
+### 6.5 Transition Policy Contracts
 
 ```python
 @dataclass(frozen=True)
 class TransitionPolicyDecision:
     permitted: bool
-
     rejection_code: str | None
-
     required_prerequisites: tuple[str, ...]
-
-    policy_version: str
+    policy_reference: LifecyclePolicyReference
 ```
 
 ```python
 class PhaseTransitionPolicy(Protocol):
-
     def evaluate(
         self,
         current_phase: ProjectPhase,
@@ -976,21 +483,8 @@ class PhaseTransitionPolicy(Protocol):
         ...
 ```
 
-The policy owns phase transition rules.
-
-It must not:
-
-- Persist lifecycle state.
-- Modify project administrative information.
-- Modify task or approval state.
-- Perform authorization.
-- Publish events.
-
-### 12.2 OperationalStatusPolicy
-
 ```python
 class OperationalStatusPolicy(Protocol):
-
     def evaluate(
         self,
         current_status: ProjectOperationalStatus,
@@ -1000,11 +494,9 @@ class OperationalStatusPolicy(Protocol):
         ...
 ```
 
-The policy owns operational-status transition rules.
+Policies own their respective transition rules. They do not persist lifecycle state, perform authorization, modify other component state, or publish events.
 
-It must enforce terminal-state restrictions and all approved operational-status invariants.
-
-### 12.3 LifecycleInvariantValidator
+### 6.6 LifecycleInvariantValidator
 
 ```python
 @dataclass(frozen=True)
@@ -1016,13 +508,11 @@ class LifecycleInvariantViolation:
 @dataclass(frozen=True)
 class LifecycleInvariantResult:
     valid: bool
-
     violations: tuple[LifecycleInvariantViolation, ...]
 ```
 
 ```python
 class LifecycleInvariantValidator(Protocol):
-
     def validate(
         self,
         workflow_state: WorkflowStateSnapshot
@@ -1030,131 +520,296 @@ class LifecycleInvariantValidator(Protocol):
         ...
 ```
 
-The validator checks cross-dimensional and general lifecycle invariants.
+The validator checks cross-dimensional and general lifecycle invariants. It must not duplicate the phase or status transition matrices.
 
-It must not duplicate the phase or status transition matrix.
+## 7. Initialization Contracts
 
-### 12.4 Policy Versioning
+### 7.1 LifecycleInitializationRequest
 
-Each effective transition decision must preserve the applicable policy version or versions.
+```python
+@dataclass(frozen=True)
+class LifecycleInitializationRequest:
+    project_id: str
+    operation_id: str
+    correlation_id: str
+    causation_id: str | None = None
+    idempotency_key: str | None = None
+```
 
-This allows the platform to identify which approved business rules governed a historical transition.
+The caller cannot choose arbitrary initial phase and status values.
 
-The policy version must not be confused with the lifecycle state version.
+### 7.2 Initial Lifecycle State
 
-## 13. Prerequisite Evaluation Contracts
+The approved initial state is:
 
-### 13.1 Purpose
+```python
+initial_phase = ProjectPhase.INITIATION
+initial_status = ProjectOperationalStatus.ACTIVE
+```
 
-Phase-specific lifecycle prerequisites may depend on authoritative information owned by other components.
+Initialization must resolve and persist the applicable approved policy reference.
 
-WorkflowService must evaluate these conditions without taking ownership of the underlying data.
+### 7.3 LifecycleInitializationResult
 
-### 13.2 PrerequisiteQuery
+```python
+@dataclass(frozen=True)
+class LifecycleInitializationResult:
+    status: LifecycleOperationStatus
+    operation_id: str
+    workflow_state: WorkflowStateSnapshot | None
+    error: PlatformError | None
+```
+
+A duplicate initialization must not create another initial state or duplicate history.
+
+### 7.4 Initialization Requirements
+
+Initialization must:
+
+1. Verify project existence through `ProjectExistenceQueryPort`.
+2. Reject duplicate initialization.
+3. Resolve the applicable approved and active policy.
+4. Establish `INITIATION` and `ACTIVE`.
+5. Validate the initial lifecycle state.
+6. Persist the policy assignment.
+7. Create lifecycle state at version 1.
+8. Create an immutable `INITIALIZED` history record.
+9. Persist operation identity and outcome.
+10. Persist event publication intent through the common EventPublisher infrastructure.
+
+Project creation remains owned by ProjectService.
+
+### 7.5 Initialization Policy Contract
+
+```python
+@dataclass(frozen=True)
+class LifecycleInitializationDecision:
+    initial_phase: ProjectPhase
+    initial_status: ProjectOperationalStatus
+    policy_reference: LifecyclePolicyReference
+```
+
+The initialization policy must not persist lifecycle state.
+
+## 8. Lifecycle Retrieval Contracts
+
+### 8.1 WorkflowStateQueryResult
+
+```python
+@dataclass(frozen=True)
+class WorkflowStateQueryResult:
+    workflow_state: WorkflowStateSnapshot | None
+    error: PlatformError | None
+```
+
+The result must distinguish:
+
+| Condition | Result |
+|---|---|
+| Project exists and lifecycle is initialized | Snapshot present, no error |
+| Project exists but lifecycle is not initialized | Snapshot absent, `WORKFLOW_NOT_INITIALIZED` |
+| Project does not exist | Snapshot absent, `PROJECT_NOT_FOUND` |
+| Persistence or consistency failure | Snapshot absent, corresponding structured error |
+| Required dependency unavailable | Snapshot absent, corresponding dependency error |
+
+The service must not fabricate a default or partially populated snapshot.
+
+### 8.2 Public Query Operation
+
+```python
+def get_workflow_state(
+    project_id: str
+) -> WorkflowStateQueryResult:
+    ...
+```
+
+Consumers must inspect the result before using lifecycle state.
+
+WorkflowCoordinator must not interpret an absent snapshot as an initial lifecycle state. TaskService must not infer lifecycle eligibility when lifecycle state is unavailable.
+
+## 9. Transition Request Contracts
+
+### 9.1 LifecycleTransitionRequest
+
+```python
+@dataclass(frozen=True)
+class LifecycleTransitionRequest:
+    project_id: str
+    expected_version: int
+    reason: str
+    operation_id: str
+    correlation_id: str
+    causation_id: str | None = None
+    idempotency_key: str | None = None
+```
+
+### 9.2 PhaseTransitionRequest
+
+```python
+@dataclass(frozen=True)
+class PhaseTransitionRequest:
+    project_id: str
+    target_phase: ProjectPhase
+    expected_version: int
+    reason: str
+    operation_id: str
+    correlation_id: str
+    causation_id: str | None = None
+    idempotency_key: str | None = None
+```
+
+### 9.3 OperationalStatusTransitionRequest
+
+```python
+@dataclass(frozen=True)
+class OperationalStatusTransitionRequest:
+    project_id: str
+    target_status: ProjectOperationalStatus
+    expected_version: int
+    reason: str
+    operation_id: str
+    correlation_id: str
+    causation_id: str | None = None
+    idempotency_key: str | None = None
+```
+
+### 9.4 Transition Semantics
+
+The target must belong to the correct lifecycle dimension.
+
+The expected version must match the current persisted lifecycle version.
+
+The transition must be validated against the current authoritative state, policy assignment, prerequisites, evidence, cross-dimensional invariants, and terminal restrictions.
+
+A successful transition must be committed atomically.
+
+## 10. Transition Evaluation Contracts
+
+### 10.1 LifecycleTransitionEvaluationRequest
+
+```python
+@dataclass(frozen=True)
+class LifecycleTransitionEvaluationRequest:
+    project_id: str
+    dimension: LifecycleDimension
+    target_value: LifecycleValue
+    expected_version: int
+    reason: str
+```
+
+### 10.2 PrerequisiteEvaluation
+
+```python
+@dataclass(frozen=True)
+class PrerequisiteEvaluation:
+    prerequisite_code: str
+    requirement_type: PrerequisiteRequirementType
+    applicability: PrerequisiteApplicability
+    status: PrerequisiteStatus
+    description: str
+    evidence_references: tuple["LifecycleEvidenceReference", ...]
+    policy_reference: LifecyclePolicyReference
+    evaluated_at: datetime
+```
+
+### 10.3 LifecycleTransitionEvaluationResult
+
+```python
+@dataclass(frozen=True)
+class LifecycleTransitionEvaluationResult:
+    status: LifecycleEvaluationStatus
+    project_id: str
+    dimension: LifecycleDimension
+    target_value: LifecycleValue
+    evaluated_version: int
+    policy_reference: LifecyclePolicyReference
+    prerequisites: tuple[PrerequisiteEvaluation, ...]
+    evidence_snapshot_id: str | None
+    evaluated_at: datetime
+    error: PlatformError | None
+```
+
+Evaluation is informational. It does not change lifecycle state, increment its version, reserve state, or authorize a later transition.
+
+The effective transition must repeat the necessary validations against current state and evidence.
+
+## 11. Prerequisite Definition and Evaluation Contracts
+
+### 11.1 PrerequisiteDefinition
+
+```python
+@dataclass(frozen=True)
+class PrerequisiteDefinition:
+    prerequisite_code: str
+    target_dimension: LifecycleDimension
+    target_value: LifecycleValue
+    requirement_type: PrerequisiteRequirementType
+    evidence_source: str
+    policy_reference: LifecyclePolicyReference
+```
+
+Definitions identify business conditions and authoritative evidence sources. They do not contain executable agent instructions.
+
+### 11.2 Applicability Rules
+
+- `MANDATORY` prerequisites always apply to the relevant transition.
+- `CONDITIONAL` prerequisites apply when the assigned policy and permitted project configuration determine that they apply.
+- Agents cannot select, remove, or waive prerequisites.
+- Project configuration cannot override mandatory platform restrictions.
+- `UNKNOWN` applicability must not be interpreted as `NOT_APPLICABLE`.
+
+### 11.3 Phase-Specific Prerequisite Categories
+
+| Transition | Required evidence categories |
+|---|---|
+| INITIATION → REQUIREMENTS | Initial project information and mandatory initiation tasks |
+| REQUIREMENTS → ARCHITECTURE | Requirements artifacts, mandatory requirements tasks, applicable approvals |
+| ARCHITECTURE → IMPLEMENTATION | Architecture artifacts, mandatory architecture tasks, applicable approvals |
+| IMPLEMENTATION → VALIDATION | Completed implementation and integration work, required artifacts, mandatory implementation tasks |
+| VALIDATION → DELIVERY | Successful mandatory validations, resolved blocking defects, required evidence, applicable approvals |
+
+Exact mandatory and conditional definitions belong to the approved lifecycle policy catalogue. They must not be hardcoded as undocumented assumptions.
+
+### 11.4 PrerequisiteQuery
 
 ```python
 @dataclass(frozen=True)
 class PrerequisiteQuery:
     project_id: str
-
     prerequisite_code: str
-
     lifecycle_dimension: LifecycleDimension
-
     target_value: LifecycleValue
-
     expected_workflow_version: int
+    policy_reference: LifecyclePolicyReference
 ```
 
-### 13.3 PrerequisiteEvidence
+### 11.5 PrerequisiteEvidence
 
 ```python
 @dataclass(frozen=True)
 class PrerequisiteEvidence:
     prerequisite_code: str
-
     status: PrerequisiteStatus
-
     source_component: str
-
     source_reference: str | None
-
     source_version: str | None
-
     observed_at: datetime
-
     description: str | None = None
 ```
 
-Evidence must identify its source and, where available, the version or revision of the authoritative information.
+A caller-provided assertion without verifiable source information is insufficient.
 
-A caller-provided assertion without verifiable source information is not sufficient evidence.
-
-### 13.4 PrerequisiteQueryPort
-
-WorkflowService should use narrow read-only query ports for external prerequisite information.
-
-Examples:
-
-```python
-class TaskLifecycleQueryPort(Protocol):
-
-    def evaluate_task_prerequisite(
-        self,
-        query: PrerequisiteQuery
-    ) -> PrerequisiteEvidence:
-        ...
-```
-
-```python
-class ApprovalLifecycleQueryPort(Protocol):
-
-    def evaluate_approval_prerequisite(
-        self,
-        query: PrerequisiteQuery
-    ) -> PrerequisiteEvidence:
-        ...
-```
-
-```python
-class ArtifactLifecycleQueryPort(Protocol):
-
-    def evaluate_artifact_prerequisite(
-        self,
-        query: PrerequisiteQuery
-    ) -> PrerequisiteEvidence:
-        ...
-```
-
-Additional narrow query ports may be introduced when justified by an explicit lifecycle prerequisite.
-
-These ports must not expose the source component's internal repositories or persistence structures.
-
-### 13.5 Dependency Boundaries
-
-WorkflowService must not directly depend on the complete TaskService, ApprovalService, or ArtifactRepository implementations merely to obtain prerequisite information.
-
-The composition layer may provide adapters implementing these narrow ports.
-
-This is particularly important because TaskService itself depends on WorkflowService for authoritative project lifecycle information.
-
-A direct synchronous service dependency in both directions would create an undesirable circular dependency.
-
-The dependency graph must remain explicit and controlled.
-
-### 13.6 PrerequisiteEvaluator
+### 11.6 PrerequisiteEvaluator
 
 ```python
 @dataclass(frozen=True)
 class PrerequisiteEvaluationResult:
     evaluations: tuple[PrerequisiteEvaluation, ...]
-
     overall_status: PrerequisiteStatus
 ```
 
 ```python
 class PrerequisiteEvaluator(Protocol):
-
     def evaluate(
         self,
         query: PrerequisiteQuery
@@ -1162,50 +817,354 @@ class PrerequisiteEvaluator(Protocol):
         ...
 ```
 
-The evaluator must:
+The evaluator resolves definitions, queries authoritative information, validates evidence identity and relevance, and preserves evidence references and versions.
 
-- Resolve the required prerequisite definitions.
-- Query the appropriate authoritative information.
-- Validate evidence identity and relevance.
-- Preserve evidence references and versions.
-- Distinguish unsatisfied conditions from unavailable information.
-- Report inconsistent evidence explicitly.
+It does not modify source-component state.
 
-It must not modify source-component state.
+## 12. Evidence Freshness and Consistency
 
-### 13.7 Evidence Freshness
+### 12.1 LifecycleEvidenceReference
 
-Evidence used to evaluate a transition must be sufficiently current for the applicable business rule.
+```python
+@dataclass(frozen=True)
+class LifecycleEvidenceReference:
+    evidence_id: str
+    source_component: str
+    source_object_id: str
+    source_version: str | None
+    observed_at: datetime
+```
 
-The implementation must not assume that a previously retrieved snapshot remains valid indefinitely.
+The reference identifies evidence owned by another component. WorkflowService stores references and evaluation metadata, not copies of complete source artifacts.
 
-Where the source component supports versioned reads, the evidence should preserve the relevant source version.
+### 12.2 EvidenceEvaluationRecord
 
-Where freshness cannot be established, the evaluator must report the appropriate unavailable or unknown result.
+```python
+@dataclass(frozen=True)
+class EvidenceEvaluationRecord:
+    prerequisite_code: str
+    requirement_type: PrerequisiteRequirementType
+    applicability: PrerequisiteApplicability
+    status: PrerequisiteStatus
+    evidence_references: tuple[LifecycleEvidenceReference, ...]
+```
 
-### 13.8 No Circular Business Ownership
+### 12.3 LifecycleEvidenceSnapshot
 
-WorkflowService owns lifecycle decisions.
+```python
+@dataclass(frozen=True)
+class LifecycleEvidenceSnapshot:
+    evidence_snapshot_id: str
+    project_id: str
+    evaluated_lifecycle_version: int
+    policy_reference: LifecyclePolicyReference
+    evaluations: tuple[EvidenceEvaluationRecord, ...]
+    created_at: datetime
+```
 
-TaskService owns task decisions.
+Every effective lifecycle transition must preserve an immutable reference to the evidence snapshot used to authorize it.
 
-ApprovalService owns approval decisions.
+### 12.4 Evidence Freshness Requirements
 
-ArtifactRepository owns artifact information.
+Before applying a transition, WorkflowService must establish that:
 
-A prerequisite query must retrieve evidence from its authoritative owner.
+1. Required evidence still exists.
+2. Its identity and source are verifiable.
+3. Exact artifact versions match required versions.
+4. Approval decisions apply to those exact versions.
+5. Validation results apply to the versions being delivered.
+6. No known subsequent modification invalidates the evidence.
+7. Required dependencies remain available.
 
-WorkflowService must not reinterpret or modify that underlying state.
+Evidence invalidation must be selective and based on explicit dependencies.
 
-## 14. Lifecycle History Contracts
+A new artifact version does not inherit approval from an earlier version.
 
-### 14.1 LifecycleHistoryRecord
+### 12.5 Consistency Boundary
+
+WorkflowService cannot assume a global transaction across independent components.
+
+Evidence adapters must preserve source versions and support source-version verification or an equivalent consistency mechanism where available.
+
+If a required source cannot establish the necessary consistency, WorkflowService must not claim that the evidence is current.
+
+A previously successful evaluation is not permanent authorization to transition.
+
+## 13. Approval and Blocker Contracts
+
+### 13.1 Approval Ownership
+
+ApprovalService remains authoritative for:
+
+- Approval request identity.
+- Approval request status.
+- Exact artifact version.
+- Approval decision.
+- Approval history.
+
+WorkflowService must not create or decide approvals.
+
+### 13.2 WAITING_APPROVAL Conditions
+
+A project may enter `WAITING_APPROVAL` only when:
+
+1. The request exists in ApprovalService.
+2. It references an exact artifact version.
+3. The applicable policy requires the approval.
+4. The pending decision prevents a required workflow action.
+
+The existence of any pending approval is insufficient.
+
+A project remains `WAITING_APPROVAL` while at least one required approval still blocks progression.
+
+Resolving one request does not permit return to `ACTIVE` while another required approval remains pending.
+
+### 13.3 Approval Outcomes
+
+| Approval outcome | Required behavior |
+|---|---|
+| APPROVED | Reevaluate remaining blocking approvals and prerequisites |
+| REJECTED | Permit corrective work without authorizing the rejected artifact version |
+| CHANGES_REQUESTED | Permit corrections without treating the previous version as approved |
+| PENDING | Maintain WAITING_APPROVAL while the request remains blocking |
+
+A pending request that is no longer applicable must be explicitly resolved or cancelled through ApprovalService. Its history remains preserved.
+
+### 13.4 LifecycleBlockerRecord
+
+```python
+@dataclass(frozen=True)
+class LifecycleBlockerRecord:
+    blocker_id: str
+    project_id: str
+    category: str
+    description: str
+    evidence_reference: LifecycleEvidenceReference
+    status: LifecycleBlockerStatus
+    created_at: datetime
+    resolved_at: datetime | None
+    resolution_reference: str | None
+```
+
+Blockers are independent records, not additional project operational statuses.
+
+Multiple blockers may coexist.
+
+### 13.5 Blocker Rules
+
+A project may enter `BLOCKED` only when at least one active blocker prevents ordinary progression and is supported by authoritative evidence.
+
+An agent report alone is insufficient.
+
+A blocker is resolved only when the authoritative source provides sufficient resolution evidence.
+
+Resolving one blocker does not automatically return the project to `ACTIVE`. All progression-blocking blockers must be resolved and remaining workflow conditions reevaluated.
+
+A task-level blocker does not automatically become a project-level blocker.
+
+WorkflowService persists project-level blocker records but does not acquire ownership of the underlying task, artifact, execution, or dependency.
+
+### 13.6 Simultaneous Approval and Blocker Conditions
+
+The approved transition matrix prohibits direct transitions between `WAITING_APPROVAL` and `BLOCKED`.
+
+When an independent blocker appears while a project is `WAITING_APPROVAL`, WorkflowService must preserve the blocker evidence and prevent unsafe progression.
+
+The exact operational-status resolution strategy remains an implementation clarification. It must not be implemented by silently changing the approved transition matrix.
+
+This clarification does not authorize treating a pending approval as resolved or an active blocker as resolved.
+
+## 14. PAUSED, COMPLETED, and CANCELLED
+
+### 14.1 PAUSED
+
+A transition to `PAUSED` requires a trusted and authorized request.
+
+An agent may recommend a pause but cannot authorize or apply it.
+
+While paused:
+
+- No new ordinary workflow tasks may be initiated.
+- No new ordinary agent invocations may be initiated.
+- No new ordinary project actions may be authorized.
+- Explicitly authorized diagnostic and recovery operations remain possible.
+
+### 14.2 Execution Independence
+
+`PAUSED` does not prove that technical executions have terminated.
+
+ExecutionController manages ongoing executions under its own contract.
+
+Unknown execution outcomes remain unknown.
+
+WorkflowService must not report technical termination without authoritative evidence.
+
+### 14.3 Resumption
+
+Only these ordinary transitions are permitted:
+
+- `PAUSED → ACTIVE`
+- `PAUSED → CANCELLED`
+
+Resumption requires authorization and reevaluation of lifecycle consistency, platform safety, dependencies, evidence freshness, and task eligibility.
+
+Previous technical executions are not resumed automatically.
+
+### 14.4 COMPLETED Conditions
+
+A transition to `COMPLETED` requires all of the following:
+
+1. Current phase is `DELIVERY`.
+2. All mandatory tasks are `COMPLETED`.
+3. All mandatory delivery artifacts exist and have identifiable versions.
+4. Required approvals correspond to final artifact versions.
+5. Mandatory validations completed successfully.
+6. No blocking defect remains unresolved.
+7. No active blocker prevents delivery.
+8. No relevant technical execution has an unresolved uncertain outcome.
+9. The applicable delivery procedure is satisfied.
+
+Optional tasks and non-mandatory recommendations do not automatically prevent completion.
+
+A known non-blocking defect may remain only when its acceptance is explicitly authorized and documented.
+
+Completion does not imply production deployment.
+
+### 14.5 CANCELLED
+
+Cancellation requires an authorized operation.
+
+It must:
+
+- Prevent new ordinary project activities.
+- Preserve project artifacts and history.
+- Preserve task and approval history.
+- Preserve blocker records.
+- Coordinate technical execution termination through ExecutionController.
+- Coordinate workspace and resource handling through their responsible components.
+
+Cancellation does not imply technical termination or data deletion.
+
+Cancellation history must preserve the requesting actor, authorization decision reference, reason, previous phase and status, timestamp, and related termination and cleanup operation references.
+
+## 15. Controlled Lifecycle Correction
+
+### 15.1 Purpose
+
+A controlled correction repairs an incorrect lifecycle state.
+
+It is not an ordinary phase transition and must not be used to bypass the approved transition matrix.
+
+### 15.2 LifecycleCorrectionRequest
+
+```python
+@dataclass(frozen=True)
+class LifecycleCorrectionRequest:
+    project_id: str
+    expected_version: int
+    correction_operation_id: str
+    corrected_phase: ProjectPhase | None
+    corrected_status: ProjectOperationalStatus | None
+    reason: str
+    evidence_references: tuple[LifecycleEvidenceReference, ...]
+    correlation_id: str
+    causation_id: str | None
+    idempotency_key: str
+```
+
+At least one corrected lifecycle dimension must be supplied.
+
+### 15.3 LifecycleCorrectionResult
+
+```python
+@dataclass(frozen=True)
+class LifecycleCorrectionResult:
+    status: LifecycleOperationStatus
+    operation_id: str
+    workflow_state: WorkflowStateSnapshot | None
+    history_record_id: str | None
+    error: PlatformError | None
+```
+
+### 15.4 Correction Requirements
+
+A correction must:
+
+1. Be initiated through an explicitly authorized platform operation.
+2. Pass Orchestrator authorization.
+3. Verify the expected lifecycle version.
+4. Validate supporting evidence.
+5. Preserve the previous state.
+6. Create a new immutable history record.
+7. Record the authorization decision reference.
+8. Preserve reason and evidence references.
+9. Be idempotent.
+10. Preserve uncertain outcomes for recovery.
+
+A correction must never falsify an approval, artifact version, validation result, or historical event.
+
+A correction affecting `COMPLETED` or `CANCELLED` requires stricter authorization and controls. It must not be represented as an ordinary reopening operation.
+
+## 16. Lifecycle Policy Migration
+
+### 16.1 LifecyclePolicyMigrationRequest
+
+```python
+@dataclass(frozen=True)
+class LifecyclePolicyMigrationRequest:
+    project_id: str
+    expected_lifecycle_version: int
+    current_policy_reference: LifecyclePolicyReference
+    target_policy_reference: LifecyclePolicyReference
+    reason: str
+    migration_operation_id: str
+    correlation_id: str
+    causation_id: str | None
+    idempotency_key: str
+```
+
+### 16.2 LifecyclePolicyMigrationResult
+
+```python
+@dataclass(frozen=True)
+class LifecyclePolicyMigrationResult:
+    status: LifecycleOperationStatus
+    operation_id: str
+    previous_policy_reference: LifecyclePolicyReference
+    new_policy_reference: LifecyclePolicyReference | None
+    compatibility_result: str
+    error: PlatformError | None
+```
+
+### 16.3 Migration Requirements
+
+Migration must:
+
+1. Verify the current policy assignment.
+2. Verify that the target policy is approved and eligible for migration.
+3. Evaluate compatibility with current lifecycle state.
+4. Evaluate effects on outstanding tasks, approvals, artifacts, and evidence.
+5. Identify prerequisites that would change.
+6. Reject unsafe or ambiguous migrations.
+7. Require explicit authorization.
+8. Preserve previous assignment and migration history.
+9. Apply the new assignment atomically within WorkflowService persistence.
+10. Preserve exact policy references used by historical transitions.
+
+Migration must not silently reinterpret previously approved transitions.
+
+It must not automatically invalidate historical evidence or transfer approvals to new artifact versions.
+
+The exact compatibility rules between policy versions remain an implementation clarification.
+
+## 17. Lifecycle History Contracts
+
+### 17.1 LifecycleHistoryRecord
 
 ```python
 @dataclass(frozen=True)
 class LifecycleHistoryRecord:
     history_record_id: str
-
     project_id: str
 
     record_type: LifecycleHistoryRecordType
@@ -1220,13 +1179,16 @@ class LifecycleHistoryRecord:
     lifecycle_version_after: int
 
     operation_id: str
-
     actor_id: str
-
     reason: str
 
-    phase_policy_version: str | None
-    status_policy_version: str | None
+    policy_reference: LifecyclePolicyReference
+    evidence_snapshot_id: str | None
+
+    authorization_decision_reference: str | None
+
+    correction_operation_id: str | None
+    policy_migration_operation_id: str | None
 
     correlation_id: str
     causation_id: str | None
@@ -1234,168 +1196,154 @@ class LifecycleHistoryRecord:
     recorded_at: datetime
 ```
 
-Invariants:
+History records are immutable.
 
-- INITIALIZED records have no previous phase or status.
-- PHASE_CHANGED records identify a phase change.
-- STATUS_CHANGED records identify an operational-status change.
-- A controlled correction must explicitly identify the corrected information and its justification.
-- The lifecycle version relationship must be valid.
-- Actor identity must come from trusted execution context.
-- Historical records are immutable.
+A correction or policy migration creates a new record rather than modifying previous records.
 
-### 14.2 LifecycleHistoryQuery
+History must allow reconstruction of the lifecycle state before and after an operation, the governing policy version, evidence used, actor and authorization decision, and operation identity.
+
+### 17.2 LifecycleHistoryQuery
 
 ```python
 @dataclass(frozen=True)
 class LifecycleHistoryQuery:
     project_id: str
-
     page_size: int
-
     cursor: str | None = None
-
     dimension: LifecycleDimension | None = None
-
     from_timestamp: datetime | None = None
     to_timestamp: datetime | None = None
 ```
 
-Pagination must be deterministic.
+Pagination must be deterministic. The stable ordering uses recorded timestamp and history record identifier.
 
-The stable ordering should use recorded timestamp and history record identifier.
-
-The cursor must be opaque to consumers.
-
-### 14.3 LifecycleHistoryPage
+### 17.3 LifecycleHistoryPage
 
 ```python
 @dataclass(frozen=True)
 class LifecycleHistoryPage:
     items: tuple[LifecycleHistoryRecord, ...]
-
     next_cursor: str | None
 ```
 
-### 14.4 LifecycleHistoryQueryPort
+History retention and archival are governed by platform-wide retention policy.
 
-```python
-class LifecycleHistoryQueryPort(Protocol):
+## 18. Error Contracts
 
-    def get_history(
-        self,
-        query: LifecycleHistoryQuery
-    ) -> LifecycleHistoryPage:
-        ...
-```
+WorkflowService must use stable error identifiers.
 
-The public WorkflowService interface may expose this capability directly or through the platform's established query convention.
+The following codes supplement the existing platform error hierarchy.
 
-### 14.5 History Immutability
+| Code | Meaning |
+|---|---|
+| `PROJECT_NOT_FOUND` | Project does not exist |
+| `WORKFLOW_NOT_INITIALIZED` | Project has no initialized lifecycle state |
+| `WORKFLOW_ALREADY_INITIALIZED` | Lifecycle initialization already exists |
+| `INVALID_PROJECT_ID` | Project identifier is invalid |
+| `INVALID_OPERATION_CONTEXT` | Required trusted context is missing or invalid |
+| `UNSUPPORTED_PHASE` | Requested phase is unsupported |
+| `UNSUPPORTED_STATUS` | Requested status is unsupported |
+| `INVALID_TRANSITION` | Transition is not permitted |
+| `PHASE_PREREQUISITE_UNSATISFIED` | Required phase prerequisite is not satisfied |
+| `PREREQUISITE_UNAVAILABLE` | Required prerequisite information cannot be obtained |
+| `PREREQUISITE_INCONSISTENT` | Prerequisite evidence is inconsistent |
+| `LIFECYCLE_INVARIANT_VIOLATED` | Requested state violates an invariant |
+| `TERMINAL_STATE_RESTRICTION` | Operation violates terminal-state restrictions |
+| `WORKFLOW_VERSION_MISMATCH` | Lifecycle version differs from expected version |
+| `DUPLICATE_OPERATION` | Operation identity has already been used |
+| `IDEMPOTENCY_CONFLICT` | Idempotency key reused with different request content |
+| `OPERATION_IN_PROGRESS` | Logical operation is still being processed |
+| `OPERATION_OUTCOME_UNKNOWN` | Final outcome cannot currently be established |
+| `DEPENDENCY_UNAVAILABLE` | Required dependency is unavailable |
+| `PERSISTENCE_ERROR` | Known persistence failure occurred |
+| `EVENT_PUBLICATION_PENDING` | State committed but event publication remains pending |
+| `LIFECYCLE_STATE_INCONSISTENT` | Persisted lifecycle information is inconsistent |
+| `HISTORY_QUERY_INVALID` | Lifecycle history query is invalid |
+| `LIFECYCLE_POLICY_NOT_FOUND` | Referenced policy version does not exist |
+| `LIFECYCLE_POLICY_NOT_APPROVED` | Policy has not received required approval |
+| `LIFECYCLE_POLICY_NOT_ACTIVE` | Policy is not eligible for new assignment |
+| `LIFECYCLE_POLICY_ASSIGNMENT_MISMATCH` | Project policy assignment differs from expected reference |
+| `LIFECYCLE_POLICY_MIGRATION_REJECTED` | Policy migration is not permitted or compatible |
+| `PREREQUISITE_NOT_APPLICABLE` | Conditional prerequisite does not apply |
+| `EVIDENCE_STALE` | Evidence no longer represents the required source version |
+| `EVIDENCE_VERSION_MISMATCH` | Evidence references a different version |
+| `EVIDENCE_CONSISTENCY_UNAVAILABLE` | Required evidence consistency cannot be established |
+| `EVIDENCE_SNAPSHOT_NOT_FOUND` | Required evidence snapshot cannot be retrieved |
+| `BLOCKER_NOT_FOUND` | Referenced blocker does not exist |
+| `BLOCKER_STILL_ACTIVE` | Progression-blocking blockers remain active |
+| `BLOCKER_EVIDENCE_INVALID` | Blocker evidence is missing or invalid |
+| `LIFECYCLE_CORRECTION_REJECTED` | Controlled correction is not permitted |
+| `LIFECYCLE_CORRECTION_EVIDENCE_INVALID` | Correction evidence is insufficient or inconsistent |
+| `TERMINAL_CORRECTION_REQUIRES_ELEVATED_AUTHORIZATION` | Terminal-state correction requires stricter authorization |
+| `COMPLETION_PREREQUISITE_UNSATISFIED` | Mandatory completion conditions are not satisfied |
+| `INTERNAL_ERROR` | Unexpected internal failure occurred |
 
-Historical records must not be updated or deleted as part of ordinary lifecycle operations.
+Errors must distinguish business rejection, invalid request, authorization-context failure, dependency failure, persistence failure, concurrency conflict, and uncertain outcome.
 
-A correction must be represented through a new controlled record.
+Consumers classify errors using stable codes, not human-readable messages.
 
-History retention and archival policy remain subject to the platform's data-retention decisions.
+UNKNOWN must be inspected before retry. Version mismatch requires a fresh state read and a new decision. Invalid transitions must not be retried without changed request or business state.
 
-## 15. Operation and Idempotency Contracts
+## 19. Operation and Idempotency Contracts
 
-### 15.1 LifecycleOperationRecord
+### 19.1 LifecycleOperationRecord
 
 ```python
 @dataclass(frozen=True)
 class LifecycleOperationRecord:
     operation_id: str
-
     project_id: str
-
     operation_type: str
-
     state: LifecycleOperationState
-
     idempotency_key: str | None
-
     request_fingerprint: str
-
     result_status: LifecycleOperationStatus | None
-
     lifecycle_version_before: int | None
     lifecycle_version_after: int | None
-
     created_at: datetime
     updated_at: datetime
 ```
 
-The request fingerprint must represent the relevant immutable request content.
+The request fingerprint represents relevant immutable request content and must not contain secret values.
 
-It must not contain secret values.
-
-### 15.2 Idempotency Rules
-
-The same logical request must not create duplicate lifecycle effects.
+### 19.2 Idempotency Rules
 
 The service must distinguish:
 
 1. Repeated delivery of the same request.
 2. Reuse of an operation identifier with different request content.
 3. Reuse of an idempotency key with different request content.
-4. A new request that happens to target the current value.
+4. A new request targeting the current value.
 5. A request based on a stale lifecycle version.
 
-An idempotency key must be scoped sufficiently to prevent unrelated operations from colliding.
-
-### 15.3 Duplicate Request Behavior
-
-If the same operation is received again:
+### 19.3 Duplicate Request Behavior
 
 - A completed operation returns its recorded result.
 - A rejected operation returns its recorded rejection where the idempotency contract requires it.
 - An operation still in progress returns an explicit in-progress or unresolved outcome.
-- An uncertain operation is inspected before any retry.
+- An uncertain operation is inspected before retry.
 - A conflicting request using the same identity is rejected.
 
 The service must not execute a second effective transition.
 
-### 15.4 LifecycleOperationQuery
+### 19.4 Operation Inspection
 
 ```python
 @dataclass(frozen=True)
 class LifecycleOperationQuery:
     operation_id: str
-```
 
-### 15.5 LifecycleOperationQueryResult
 
-```python
 @dataclass(frozen=True)
 class LifecycleOperationQueryResult:
     operation: LifecycleOperationRecord | None
-
-    result: LifecycleTransitionResult | None
-
+    result: object | None
     error: PlatformError | None
 ```
 
-The operation query must not initiate a new lifecycle change.
+The query must not initiate a lifecycle change.
 
-### 15.6 Public Operation Inspection
-
-```python
-class WorkflowService(Protocol):
-
-    def get_operation(
-        self,
-        operation_id: str
-    ) -> LifecycleOperationQueryResult:
-        ...
-```
-
-This capability is required for safe recovery of uncertain outcomes.
-
-## 16. Public WorkflowService Interface
-
-The public interface groups lifecycle operations behind one application-service boundary.
+## 20. Public WorkflowService Interface
 
 ```python
 class WorkflowService(Protocol):
@@ -1445,17 +1393,29 @@ class WorkflowService(Protocol):
         operation_id: str
     ) -> LifecycleOperationQueryResult:
         ...
+
+    def correct_lifecycle_state(
+        self,
+        request: LifecycleCorrectionRequest,
+        context: TrustedExecutionContext
+    ) -> LifecycleCorrectionResult:
+        ...
+
+    def migrate_lifecycle_policy(
+        self,
+        request: LifecyclePolicyMigrationRequest,
+        context: TrustedExecutionContext
+    ) -> LifecyclePolicyMigrationResult:
+        ...
 ```
 
-The public interface must remain focused on lifecycle operations.
+The public interface remains focused on lifecycle operations.
 
-Internal policies, repositories, evaluators, and recovery mechanisms must not be exposed as public application operations.
+Internal policies, repositories, evaluators, and recovery mechanisms are not exposed as public application operations.
 
-## 17. Persistence Interfaces
+## 21. Persistence Interfaces
 
-### 17.1 LifecycleRepository
-
-Owns persistence access for the current authoritative lifecycle state.
+### 21.1 LifecycleRepository
 
 ```python
 class LifecycleRepository(Protocol):
@@ -1480,13 +1440,9 @@ class LifecycleRepository(Protocol):
         ...
 ```
 
-`update_if_version_matches` must perform the version check and update atomically.
+The version check and update must be atomic.
 
-A false result indicates that the expected version did not match.
-
-The repository must not implement lifecycle transition policies.
-
-### 17.2 LifecycleHistoryRepository
+### 21.2 LifecycleHistoryRepository
 
 ```python
 class LifecycleHistoryRepository(Protocol):
@@ -1506,27 +1462,18 @@ class LifecycleHistoryRepository(Protocol):
 
 History append operations must be immutable and consistent with the lifecycle transaction.
 
-### 17.3 LifecycleOperationRepository
+### 21.3 LifecycleOperationRepository
 
 ```python
 class LifecycleOperationRepository(Protocol):
 
-    def create(
-        self,
-        operation: LifecycleOperationRecord
-    ) -> None:
+    def create(self, operation: LifecycleOperationRecord) -> None:
         ...
 
-    def get(
-        self,
-        operation_id: str
-    ) -> LifecycleOperationRecord | None:
+    def get(self, operation_id: str) -> LifecycleOperationRecord | None:
         ...
 
-    def update(
-        self,
-        operation: LifecycleOperationRecord
-    ) -> None:
+    def update(self, operation: LifecycleOperationRecord) -> None:
         ...
 
     def find_by_idempotency_key(
@@ -1538,311 +1485,32 @@ class LifecycleOperationRepository(Protocol):
 
 Operation updates must preserve identity and request fingerprint.
 
-### 17.4 Transaction Boundary
+### 21.4 Policy, Evidence, and Blocker Persistence
 
-The implementation must ensure that the following changes are committed consistently within the WorkflowService persistence boundary:
+WorkflowService owns its policy-assignment records, lifecycle evidence snapshot metadata, and project-level blocker records.
+
+These records must be persisted through internal repository contracts.
+
+WorkflowService must not use these repositories to modify policy definitions or underlying evidence owned by other components.
+
+### 21.5 Transaction Boundary
+
+Each effective lifecycle operation must atomically persist, as applicable:
 
 1. Current lifecycle state.
-2. Lifecycle history.
-3. Operation outcome.
-4. Event publication intent through the established Transactional Outbox.
+2. Incremented lifecycle version.
+3. Immutable history record.
+4. Operation outcome.
+5. Policy assignment changes.
+6. Evidence snapshot references.
+7. Blocker record changes.
+8. Outbox publication intent.
 
 The concrete repository composition may use a Unit of Work or equivalent transaction abstraction.
-
-### 17.5 UnitOfWork
-
-Conceptually:
-
-```python
-class WorkflowUnitOfWork(Protocol):
-
-    lifecycle_repository: LifecycleRepository
-
-    history_repository: LifecycleHistoryRepository
-
-    operation_repository: LifecycleOperationRepository
-
-    def commit(self) -> None:
-        ...
-
-    def rollback(self) -> None:
-        ...
-
-    def __enter__(self) -> "WorkflowUnitOfWork":
-        ...
-
-    def __exit__(self, exc_type, exc, traceback) -> None:
-        ...
-```
-
-This is an internal persistence abstraction.
-
-It must not be exposed to WorkflowCoordinator or other application-service consumers.
-
-## 18. Error Contracts
-
-### 18.1 WorkflowErrorCode
-
-WorkflowService must use stable error identifiers.
-
-The initial error catalogue is:
-
-| Code | Meaning |
-|---|---|
-| `PROJECT_NOT_FOUND` | The project does not exist. |
-| `WORKFLOW_NOT_INITIALIZED` | The project has no initialized lifecycle state. |
-| `WORKFLOW_ALREADY_INITIALIZED` | Lifecycle initialization already exists. |
-| `INVALID_PROJECT_ID` | Project identifier is invalid. |
-| `INVALID_OPERATION_CONTEXT` | Required trusted operation context is missing or invalid. |
-| `UNSUPPORTED_PHASE` | The requested phase is unsupported. |
-| `UNSUPPORTED_STATUS` | The requested operational status is unsupported. |
-| `INVALID_TRANSITION` | The requested lifecycle transition is not permitted. |
-| `PHASE_PREREQUISITE_UNSATISFIED` | A required phase prerequisite is not satisfied. |
-| `PREREQUISITE_UNAVAILABLE` | Required prerequisite information cannot be obtained. |
-| `PREREQUISITE_INCONSISTENT` | Prerequisite evidence is inconsistent. |
-| `LIFECYCLE_INVARIANT_VIOLATED` | The requested state violates a lifecycle invariant. |
-| `TERMINAL_STATE_RESTRICTION` | The operation violates terminal-state restrictions. |
-| `WORKFLOW_VERSION_MISMATCH` | The lifecycle state has changed since the expected version. |
-| `DUPLICATE_OPERATION` | The operation identity has already been used. |
-| `IDEMPOTENCY_CONFLICT` | An idempotency key was reused with different request content. |
-| `OPERATION_IN_PROGRESS` | The logical operation is still being processed. |
-| `OPERATION_OUTCOME_UNKNOWN` | The final operation outcome cannot currently be established. |
-| `DEPENDENCY_UNAVAILABLE` | A required application dependency is unavailable. |
-| `PERSISTENCE_ERROR` | A known persistence failure occurred. |
-| `EVENT_PUBLICATION_PENDING` | State is committed but event publication remains pending. |
-| `LIFECYCLE_STATE_INCONSISTENT` | Persisted lifecycle information is inconsistent. |
-| `HISTORY_QUERY_INVALID` | A lifecycle history query is invalid. |
-| `INTERNAL_ERROR` | An unexpected internal failure occurred. |
-
-The exact mapping to the shared platform error hierarchy must follow the existing platform contract.
-
-### 18.2 Error Classification
-
-Errors must distinguish:
-
-- Business rejection.
-- Invalid request.
-- Authorization-context failure.
-- Dependency failure.
-- Persistence failure.
-- Concurrency conflict.
-- Uncertain outcome.
-
-Consumers must classify errors using stable error codes, not human-readable messages.
-
-### 18.3 Retryability
-
-A retryable technical failure does not imply that the original operation should automatically be repeated.
-
-In particular:
-
-- UNKNOWN must be inspected before retry.
-- Version mismatch requires a fresh state read and a new decision.
-- Unmet prerequisites require the relevant condition to change.
-- Invalid transitions must not be retried without a changed request or business state.
-
-## 19. Event Integration Contracts
-
-### 19.1 EventPublisher Dependency
-
-WorkflowService must use the existing platform EventPublisher abstraction.
-
-The event infrastructure contract is owned by the platform event infrastructure.
-
-This specification does not redefine it.
-
-### 19.2 Candidate Lifecycle Events
-
-The initial event catalogue should support:
-
-- `WorkflowInitialized`
-- `ProjectPhaseChanged`
-- `ProjectOperationalStatusChanged`
-
-Additional diagnostic or recovery events may be introduced when justified.
-
-Exact event payload contracts must be defined consistently with the established Event Infrastructure.
-
-### 19.3 Lifecycle Event Data
-
-A lifecycle state-change event must identify:
-
-- Event identifier.
-- Project identifier.
-- Lifecycle operation identifier.
-- Lifecycle dimension.
-- Previous value.
-- New value.
-- Lifecycle version.
-- Occurrence timestamp.
-- Correlation identifier.
-- Causation reference.
-- Applicable policy version.
-
-Events must not include secret values or unnecessary personal information.
-
-### 19.4 Event Consistency
-
-The lifecycle state change and outbox publication intent must be persisted consistently.
-
-An event must not be published as a successful transition before the corresponding state change is committed.
-
-A pending event publication does not invalidate an already committed lifecycle transition.
-
-### 19.5 Consumer Semantics
-
-Consumers must:
-
-- Process events idempotently using `event_id`.
-- Preserve lifecycle version information.
-- Detect stale or out-of-order lifecycle updates.
-- Avoid treating an event as authorization.
-- Query authoritative lifecycle state when necessary.
-
-WorkflowService must not assume that all consumers have processed an event merely because it was published.
-
-## 20. Recovery Contracts
-
-### 20.1 Recovery Responsibility
-
-WorkflowService owns the inspection and reconciliation of incomplete lifecycle operations.
-
-Recovery must be based on persisted state, history, operation records, and outbox information.
-
-It must not depend on in-memory state surviving a restart.
-
-### 20.2 LifecycleRecoveryQuery
-
-```python
-@dataclass(frozen=True)
-class LifecycleRecoveryQuery:
-    project_id: str | None = None
-
-    operation_id: str | None = None
-
-    page_size: int = 100
-```
-
-### 20.3 LifecycleRecoveryItem
-
-```python
-@dataclass(frozen=True)
-class LifecycleRecoveryItem:
-    operation_id: str
-
-    project_id: str
-
-    state: LifecycleOperationState
-
-    requires_reconciliation: bool
-
-    reason: str
-```
-
-### 20.4 LifecycleRecoveryResult
-
-```python
-@dataclass(frozen=True)
-class LifecycleRecoveryResult:
-    inspected_count: int
-
-    reconciled_count: int
-
-    unresolved_count: int
-
-    unresolved_items: tuple[LifecycleRecoveryItem, ...]
-```
-
-### 20.5 Recovery Operation
-
-Recovery is an internal application lifecycle responsibility.
-
-It must not be exposed as an ordinary WorkflowCoordinator transition request.
-
-The platform's recovery orchestration may invoke a narrow internal recovery interface during startup or controlled operation.
-
-### 20.6 Recovery Rules
-
-Recovery must:
-
-1. Inspect incomplete operation records.
-2. Inspect current lifecycle state.
-3. Inspect lifecycle history.
-4. Inspect idempotency records.
-5. Inspect event publication state.
-6. Reconcile only when the persisted evidence establishes the outcome.
-7. Preserve UNKNOWN when the outcome cannot be established.
-8. Avoid duplicate history records.
-9. Avoid duplicate lifecycle transitions.
-10. Report unresolved inconsistencies.
-
-A timeout does not establish that an operation was rolled back.
-
-### 20.7 Recovery Port
-
-```python
-class WorkflowRecoveryPort(Protocol):
-
-    def inspect_incomplete_operations(
-        self,
-        query: LifecycleRecoveryQuery
-    ) -> LifecycleRecoveryResult:
-        ...
-```
-
-This is an internal integration contract for platform recovery.
-
-It does not grant PlatformLifecycleManager permission to modify project lifecycle state directly.
-
-## 21. Authorization and Security Requirements
-
-WorkflowService is not an authorization service.
-
-The Orchestrator remains responsible for effective authorization.
-
-### 21.1 Trusted Context
-
-State-changing operations require trusted execution context.
-
-The context must preserve:
-
-- Authenticated actor identity.
-- Authorized operation identity.
-- Project scope.
-- Correlation information.
-- Relevant authorization decision reference.
-
-The authorization decision reference is traceability information, not an independent capability.
-
-### 21.2 No Agent-Supplied Authority
-
-Agents and the Director may propose lifecycle changes.
-
-They must not:
-
-- Establish their own actor identity.
-- Supply trusted authorization context.
-- Bypass Orchestrator validation.
-- Apply lifecycle transitions directly.
-
-### 21.3 Sensitive Information
-
-Lifecycle requests, results, history, and events must not contain:
-
-- Secret values.
-- Encryption keys.
-- Credentials.
-- Unnecessary sensitive personal information.
-
-Diagnostic information must follow the platform's established structured logging and redaction policies.
 
 ## 22. Dependency Interfaces
 
 ### 22.1 ProjectExistenceQueryPort
-
-WorkflowService requires confirmation that a project exists before initializing its lifecycle.
-
-The query must distinguish a confirmed absence from an inability to establish project existence.
 
 ```python
 class ProjectExistenceStatus(str, Enum):
@@ -1856,7 +1524,6 @@ class ProjectExistenceStatus(str, Enum):
 @dataclass(frozen=True)
 class ProjectExistenceQueryResult:
     status: ProjectExistenceStatus
-
     error: PlatformError | None
 ```
 
@@ -1870,23 +1537,11 @@ class ProjectExistenceQueryPort(Protocol):
         ...
 ```
 
-The result semantics are:
-
-| Status | Meaning |
-|---|---|
-| `EXISTS` | The authoritative source confirms that the project exists. |
-| `NOT_FOUND` | The authoritative source confirms that the project does not exist. |
-| `UNAVAILABLE` | The project existence query could not be completed because the dependency or its persistence was unavailable. |
-| `INCONSISTENT` | The query returned contradictory or invalid project identity information. |
-
 For `EXISTS` and `NOT_FOUND`, `error` must be `None`.
 
-For `UNAVAILABLE` and `INCONSISTENT`, `error` must contain a structured error describing the failure.
+For `UNAVAILABLE` and `INCONSISTENT`, `error` must contain a structured error.
 
-The adapter must not translate an unavailable dependency into `NOT_FOUND`.
-
-This is a narrow read-only query contract. It does not permit WorkflowService to create or modify project records.
-
+An unavailable dependency must never be translated into `NOT_FOUND`.
 
 ### 22.2 TaskLifecycleQueryPort
 
@@ -1906,17 +1561,33 @@ Provides authoritative artifact and version information.
 
 It must not modify artifact records.
 
-### 22.5 EventPublisher
+### 22.5 Evidence Consistency Query Ports
 
-Uses the existing platform contract.
+Narrow read-only adapters must support source-version verification or an equivalent consistency mechanism where required.
 
-### 22.6 TrustedExecutionContext
+They must not expose source-component internal repositories or persistence structures.
 
-Reuses the existing trusted platform execution context.
+### 22.6 Blocker Integration
 
-### 22.7 Dependency Direction
+Authoritative components may provide blocker evidence and resolution information through trusted integration contracts.
 
-The intended dependency structure is:
+WorkflowService owns project-level blocker records and lifecycle consequences.
+
+The originating component remains authoritative for the underlying business state.
+
+### 22.7 EventPublisher
+
+WorkflowService uses the existing platform EventPublisher abstraction and common Transactional Outbox infrastructure.
+
+It must not introduce a separate event infrastructure.
+
+### 22.8 TrustedExecutionContext
+
+The established trusted platform execution context is reused.
+
+WorkflowService must not construct it from arbitrary request data.
+
+### 22.9 Dependency Direction
 
 ```text
 Orchestrator
@@ -1932,6 +1603,8 @@ WorkflowService
     |
     +--> ArtifactLifecycleQueryPort
     |
+    +--> Evidence Consistency Ports
+    |
     +--> EventPublisher
     |
     +--> WorkflowUnitOfWork
@@ -1941,60 +1614,178 @@ TaskService may independently consume a read-only WorkflowService lifecycle quer
 
 The dependency graph must avoid direct circular application-service dependencies.
 
-Composition and adapter wiring belong to the platform composition layer.
+## 23. Event Integration Contracts
 
-## 23. Transaction and Consistency Semantics
+WorkflowService must use the existing EventPublisher abstraction.
 
-### 23.1 Initialization Transaction
+The initial event catalogue should support:
 
-Initialization must atomically persist:
+- `WorkflowInitialized`
+- `ProjectPhaseChanged`
+- `ProjectOperationalStatusChanged`
+- `LifecyclePolicyMigrated`
+- `LifecycleCorrected`
 
-- Initial lifecycle state.
-- Initial lifecycle history record.
-- Operation record.
-- Outbox publication intent.
+Additional diagnostic or recovery events may be introduced when justified.
 
-### 23.2 Transition Transaction
+Lifecycle events must identify:
 
-An effective transition must atomically persist:
+- Event identifier.
+- Project identifier.
+- Lifecycle operation identifier.
+- Lifecycle dimension where applicable.
+- Previous and new values where applicable.
+- Lifecycle version.
+- Occurrence timestamp.
+- Correlation identifier.
+- Causation reference.
+- Applicable policy reference.
+- Evidence snapshot reference where applicable.
 
-- Updated lifecycle state.
-- Incremented lifecycle version.
-- Immutable history record.
-- Completed operation outcome.
-- Outbox publication intent.
+Events must not contain secret values or unnecessary personal information.
 
-### 23.3 Version Semantics
+Lifecycle state changes and outbox publication intent must be persisted consistently.
+
+Events do not authorize operations.
+
+Consumers process events idempotently using `event_id`, preserve lifecycle version information, and detect stale or out-of-order updates.
+
+## 24. Recovery Contracts
+
+### 24.1 Recovery Responsibility
+
+WorkflowService owns inspection and reconciliation of incomplete lifecycle operations.
+
+Recovery is based on persisted state, history, operation records, policy assignments, evidence snapshot references, and outbox information.
+
+### 24.2 LifecycleRecoveryQuery
+
+```python
+@dataclass(frozen=True)
+class LifecycleRecoveryQuery:
+    project_id: str | None = None
+    operation_id: str | None = None
+    page_size: int = 100
+```
+
+### 24.3 LifecycleRecoveryItem
+
+```python
+@dataclass(frozen=True)
+class LifecycleRecoveryItem:
+    operation_id: str
+    project_id: str
+    state: LifecycleOperationState
+    requires_reconciliation: bool
+    reason: str
+```
+
+### 24.4 LifecycleRecoveryResult
+
+```python
+@dataclass(frozen=True)
+class LifecycleRecoveryResult:
+    inspected_count: int
+    reconciled_count: int
+    unresolved_count: int
+    unresolved_items: tuple[LifecycleRecoveryItem, ...]
+```
+
+### 24.5 Recovery Rules
+
+Recovery must:
+
+1. Inspect incomplete operation records.
+2. Inspect current lifecycle state.
+3. Inspect lifecycle history.
+4. Inspect idempotency records.
+5. Inspect policy assignment.
+6. Inspect evidence snapshot references.
+7. Inspect event publication state.
+8. Reconcile only when persisted evidence establishes the outcome.
+9. Preserve UNKNOWN when the outcome cannot be established.
+10. Avoid duplicate history records and transitions.
+11. Report unresolved inconsistencies.
+
+A timeout does not establish rollback.
+
+Recovery must not automatically convert an inconsistent lifecycle state into `ACTIVE`.
+
+An unresolved technical execution must not be treated as terminated.
+
+WorkflowService recovers its own data and operations. PlatformLifecycleManager coordinates platform-wide recovery but does not modify WorkflowService persistence directly.
+
+## 25. Authorization and Security Requirements
+
+WorkflowService is not an authorization service.
+
+Orchestrator remains responsible for effective authorization.
+
+State-changing operations require trusted execution context preserving:
+
+- Authenticated actor identity.
+- Authorized operation identity.
+- Project scope.
+- Correlation information.
+- Relevant authorization decision reference.
+
+Agents and Director may propose lifecycle changes. They must not establish their own actor identity, supply trusted authorization context, bypass Orchestrator validation, or apply lifecycle transitions directly.
+
+Lifecycle requests, results, history, and events must not contain secret values, encryption keys, credentials, or unnecessary sensitive personal information.
+
+Emergency Stop restrictions cannot be bypassed.
+
+## 26. Transaction and Consistency Semantics
+
+### 26.1 Local Atomicity
+
+Within WorkflowService, each effective lifecycle operation must atomically persist the applicable state, version, history, operation outcome, policy assignment changes, evidence snapshot references, blocker changes, and outbox publication intent.
+
+The operation must not expose a partially committed lifecycle transition.
+
+### 26.2 External Evidence
+
+No global transaction is assumed across WorkflowService and other application components.
+
+External evidence is evaluated through authoritative query ports and source-version references.
+
+Where a source supports conditional validation or version pinning, the adapter must use that capability.
+
+Where the source cannot establish required consistency, WorkflowService must preserve uncertainty and avoid claiming that evidence is current.
+
+### 26.3 Concurrency
+
+Ordinary lifecycle transitions, correction, and policy migration use optimistic concurrency.
+
+A concurrent lifecycle update must prevent an operation from applying against an obsolete lifecycle snapshot.
+
+A successful non-mutating evaluation does not reserve state.
+
+### 26.4 Version Semantics
 
 The lifecycle version starts at 1 after initialization.
 
-Each effective lifecycle change increments the version by exactly one.
+Each effective lifecycle state change increments the version by exactly one.
 
 A valid no-op does not increment the version.
 
-A rejected request does not increment the version.
+A rejected operation does not increment the version.
 
-A failed operation with a confirmed non-committed outcome does not increment the version.
+A confirmed non-committed failure does not increment the version.
 
 An UNKNOWN operation must be reconciled before its version effect can be determined.
 
-### 23.4 Cross-Component Consistency
+Policy version and lifecycle version are independent.
 
-No global transaction is assumed across WorkflowService and other application services.
+### 26.5 No Global Compensation
 
-Prerequisite evidence may become stale between evaluation and transition application.
+A committed lifecycle transition is not automatically reversed because a later component operation fails.
 
-Where the business rule requires stronger consistency, the relevant source evidence must be revalidated or protected through an explicitly defined version/reference contract.
+Recovery inspects persisted state and authoritative evidence.
 
-WorkflowService must not silently assume that a previously evaluated prerequisite remains satisfied.
+Unknown outcomes must not trigger blind retries.
 
-### 23.5 No Automatic Compensation
-
-A committed lifecycle transition must not be automatically reversed because a later workflow action fails.
-
-A compensating lifecycle change requires an explicit authorized request and normal lifecycle validation.
-
-## 24. Operational Limits and Query Constraints
+## 27. Operational Limits and Query Constraints
 
 The implementation must define bounded limits for:
 
@@ -2005,271 +1796,109 @@ The implementation must define bounded limits for:
 - Query time ranges.
 - Dependency query timeouts.
 
-Limits must be configurable through the established Configuration Management component.
+Limits are configurable through Configuration Management.
 
 Configuration must not silently modify lifecycle business rules.
 
-## 25. Testing Requirements
-
-The interface must support the following testing categories.
-
-### 25.1 Contract Tests
-
-Verify:
-
-- Enumeration values.
-- Immutable contract behavior.
-- Required field validation.
-- Type consistency between lifecycle dimension and target value.
-- Timestamp validation.
-- Error representation.
-- Snapshot invariants.
-
-### 25.2 Initialization Tests
-
-Verify:
-
-- Successful initialization.
-- Missing project.
-- Duplicate initialization.
-- Initialization policy failure.
-- Invalid initial state.
-- Idempotent duplicate delivery.
-- Transactional persistence.
-- Interrupted initialization.
-- Recovery of uncertain initialization.
-
-### 25.3 Query Tests
-
-Verify:
-
-- Existing workflow state.
-- Uninitialized project.
-- Nonexistent project.
-- Persistence failure.
-- Inconsistent persisted state.
-- History pagination.
-- Operation inspection.
-
-### 25.4 Transition Tests
-
-Verify:
-
-- Valid phase transitions.
-- Invalid phase transitions.
-- Valid operational-status transitions.
-- Invalid operational-status transitions.
-- Unsupported target values.
-- Expected version match.
-- Expected version mismatch.
-- No-op behavior.
-- Terminal-state restrictions.
-- Cross-dimensional invariants.
-
-The exact transition test cases must be derived from the approved transition policies.
-
-### 25.5 Prerequisite Tests
-
-Verify:
-
-- Satisfied prerequisite.
-- Unsatisfied prerequisite.
-- Unavailable dependency.
-- Inconsistent evidence.
-- Stale evidence.
-- Unknown evidence.
-- Multiple prerequisites.
-- Dependency timeout.
-- Correct error classification.
-
-### 25.6 Idempotency Tests
-
-Verify:
-
-- Repeated identical request.
-- Reused operation ID with different content.
-- Reused idempotency key with different content.
-- Duplicate request during processing.
-- Duplicate request after successful completion.
-- Duplicate request after rejection.
-- Uncertain operation inspection.
-
-### 25.7 Persistence Tests
-
-Verify:
-
-- Atomic lifecycle state and history.
-- Atomic operation records.
-- Atomic outbox intent.
-- Optimistic concurrency.
-- Concurrent transition attempts.
-- Transaction rollback.
-- Database interruption.
-- Persistence recovery.
-
-### 25.8 Event Tests
-
-Verify:
-
-- Correct event construction.
-- No event for a valid no-op.
-- No successful event for a rejected transition.
-- Event publication pending after committed state change.
-- Event recovery.
-- Event idempotency.
-- Lifecycle version preservation.
-
-### 25.9 Architectural Tests
-
-Verify:
-
-- WorkflowService owns lifecycle state.
-- ProjectService does not persist lifecycle state.
-- WorkflowCoordinator does not implement lifecycle transition policies.
-- TaskService does not modify project lifecycle state.
-- No direct database access to other components.
-- No circular application-service dependency.
-- Orchestrator authorization remains mandatory.
-- Common EventPublisher is reused.
-
-The dedicated WorkflowService test strategy will define the complete test catalogue.
-
-## 26. Contract Evolution
-
-This document defines version 0.1 of the WorkflowService interface.
-
-Compatible additions may be introduced without changing established semantics.
-
-Incompatible changes require a new contract version.
-
-Examples include:
-
-- Changing lifecycle enumeration semantics.
-- Changing transition request meaning.
-- Changing lifecycle version behavior.
-- Changing idempotency guarantees.
-- Changing operation result semantics.
-- Changing authoritative state ownership.
-- Changing the initialization contract.
-
-Lifecycle policy changes must be versioned independently of the public interface where possible.
-
-Historical transitions must preserve the policy versions that governed them.
-
-## 27. Architectural Constraints
+## 28. Architectural Constraints
 
 The following constraints are mandatory:
 
 1. WorkflowService is the sole authoritative owner of project lifecycle state.
-2. Phase and operational status are independent lifecycle dimensions.
+2. Phase and operational status are independent dimensions.
 3. ProjectService owns project identity and administrative information.
 4. WorkflowCoordinator coordinates progression but does not own lifecycle rules.
 5. TaskService owns task state and task transition rules.
 6. ApprovalService owns approval decisions.
 7. Orchestrator owns effective authorization and central operational authority.
 8. WorkflowService validates and applies lifecycle transitions.
-9. Lifecycle state changes require optimistic concurrency.
+9. Lifecycle mutations require optimistic concurrency.
 10. Lifecycle history is immutable.
-11. Lifecycle state, history, operation records, and event publication intent must be persisted consistently.
+11. Local state, history, operation records, and outbox intent are persisted consistently.
 12. Cross-component operations do not assume a global transaction.
-13. Unknown outcomes must remain explicit until reconciled.
-14. No prerequisite may be considered satisfied without authoritative evidence.
-15. No agent may directly apply lifecycle transitions.
-16. No component may access WorkflowService persistence directly.
-17. WorkflowService must reuse the common EventPublisher and Transactional Outbox.
-18. WorkflowService must not introduce a competing authorization or event infrastructure.
-19. No circular application-service dependency may be introduced.
+13. Unknown outcomes remain explicit until reconciled.
+14. No prerequisite is satisfied without authoritative evidence.
+15. No agent directly applies lifecycle transitions.
+16. No component accesses WorkflowService persistence directly.
+17. WorkflowService reuses common EventPublisher and Transactional Outbox infrastructure.
+18. WorkflowService does not introduce competing authorization or event infrastructure.
+19. No circular application-service dependency is introduced.
 20. Emergency Stop restrictions cannot be bypassed.
+21. Controlled corrections and policy migrations require explicit authorization.
+22. Historical lifecycle decisions retain their policy and evidence references.
 
-## 28. Open Decisions and Implementation Prerequisites
+## 29. Open Implementation Clarifications
 
-The following decisions remain subject to explicit approval.
+The approved lifecycle policies are not reopened by the following implementation clarifications.
 
-This specification deliberately does not invent business rules that have not yet been established.
+### 29.1 Simultaneous Approval and Blocker Conditions
 
-### 28.1 Initial Lifecycle Values
+The exact operational-status resolution strategy for a project already in `WAITING_APPROVAL` when an independent blocker appears must be defined.
 
-The initial phase and operational status must be approved.
+The approved transition matrix remains unchanged.
 
-The initialization policy must have an explicit version.
+### 29.2 Evidence Consistency Mechanism
 
-### 28.2 Phase Transition Matrix
+Source-version validation, conditional reads, or version-pinning mechanisms must be defined for each relevant evidence adapter.
 
-The permitted transitions between INITIATION, REQUIREMENTS, ARCHITECTURE, IMPLEMENTATION, VALIDATION, and DELIVERY must be established.
+The implementation must not claim atomic cross-component consistency where none exists.
 
-Backward transitions and skipped phases must be explicitly considered.
+### 29.3 Conditional Prerequisite Configuration
 
-### 28.3 Operational-Status Transition Matrix
+The exact schema, validation, precedence, and activation rules for project-level conditional prerequisite configuration must align with Configuration Management.
 
-The permitted transitions between ACTIVE, WAITING_APPROVAL, BLOCKED, PAUSED, COMPLETED, and CANCELLED must be established.
+Agents must not modify the effective prerequisite set directly.
 
-The conditions for resuming, completing, and cancelling a project must be explicit.
+### 29.4 Blocker Registration and Resolution Integration
 
-### 28.4 Cross-Dimensional Invariants
+Trusted integration contracts through which authoritative components submit blocker evidence and resolution information must be defined.
 
-The permitted combinations of phase and operational status must be established.
+Underlying business state remains owned by the source component.
 
-The rules for invalid combinations discovered during recovery must be defined.
+### 29.5 Approval and Blocker Reconciliation
 
-### 28.5 Phase-Specific Prerequisites
+The event/query strategy for reconciling pending approvals and active blockers must be defined without direct service-database access or duplicated business ownership.
 
-The required tasks, artifacts, approvals, and validation outcomes for each phase transition must be defined.
+### 29.6 Policy Migration Compatibility
 
-Each prerequisite must identify its authoritative source.
+Precise compatibility rules between policy versions must be defined.
 
-### 28.6 Prerequisite Evidence Freshness
+Migration must fail safely when compatibility cannot be established.
 
-The acceptable freshness and versioning requirements for external evidence must be established.
+### 29.7 Lifecycle Initialization Coordination
 
-### 28.7 Lifecycle Initialization Coordination
+The exact coordination and recovery flow between ProjectService creation and WorkflowService initialization must be finalized consistently with the existing ownership boundaries.
 
-The exact coordination and recovery flow between ProjectService creation and WorkflowService initialization must be defined.
+### 29.8 History Retention
 
-### 28.8 Controlled Lifecycle Corrections
+History retention, archival, and export remain subject to platform-wide retention policy.
 
-The conditions and authorization requirements for administrative correction of inconsistent lifecycle state must be established.
+## 30. Implementation Readiness
 
-Corrections must remain auditable.
+Before WorkflowService implementation begins, the following documentation must be aligned:
 
-### 28.9 Policy Version Retention
+1. This consolidated interface specification.
+2. The WorkflowService architecture design.
+3. The WorkflowService test strategy.
+4. The WorkflowCoordinator interface.
+5. The evidence-consistency mechanism.
+6. Conditional prerequisite configuration contracts.
+7. Blocker integration contracts.
+8. Correction and policy migration authorization paths.
+9. Existing persistence, Outbox, idempotency, and recovery contracts.
 
-The retention and interpretation of historical lifecycle policy versions must be defined.
+No implementation may introduce competing lifecycle authority in WorkflowCoordinator, Orchestrator, TaskService, or another component.
 
-### 28.10 History Retention
+## 31. Conclusion
 
-History retention, export, and archival requirements must be aligned with the platform's general retention policies.
+This specification establishes the consolidated public and internal contracts required to implement WorkflowService as the authoritative owner of project lifecycle state.
 
----
-
-## 29. Conclusion
-
-This specification establishes the public and internal contracts required to implement WorkflowService as the authoritative owner of project lifecycle state.
-
-It preserves the separation between:
-
-- Project administrative information.
-- Project lifecycle state.
-- Task business state.
-- Approval state.
-- Logical workflow coordination.
-- Technical execution.
-- Platform operational authority.
+It incorporates the approved lifecycle policies WP-01 through WP-17 and the previous interface clarifications.
 
 The central contract boundary is:
 
-**WorkflowCoordinator requests and coordinates lifecycle progression. WorkflowService validates and applies lifecycle changes. The Orchestrator authorizes and controls the operation.**
+**WorkflowCoordinator requests and coordinates lifecycle progression. WorkflowService validates and applies lifecycle changes. Orchestrator authorizes and controls the operation.**
 
-The public lifecycle query returns an explicit `WorkflowStateQueryResult`, preserving the distinction between initialized state, uninitialized lifecycle, nonexistent projects, and unavailable or inconsistent dependencies.
+The resulting contracts preserve the separation between project administration, lifecycle state, task state, approval decisions, artifact versions, logical workflow coordination, technical execution, and platform operational authority.
 
-Operation-specific metadata remains in the corresponding request contracts. Trusted actor identity and effective authorization information are supplied exclusively through the trusted platform execution context.
-
-Project existence verification uses a four-outcome query contract, ensuring that dependency failures are never misrepresented as confirmed project absence.
-
-The remaining business decisions concerning transition matrices, initial lifecycle values, cross-dimensional invariants, and phase-specific prerequisites must be explicitly approved before implementation.
-
-The dedicated test strategy is available at:
-
-`docs/05-quality/workflow-service-test-strategy.md`
-
-Implementation must not begin until the outstanding lifecycle policies and the required implementation prerequisites have been resolved.
-
+Implementation must follow the approved policies and must not infer success from missing, unavailable, stale, inconsistent, or uncertain evidence.

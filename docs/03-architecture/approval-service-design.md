@@ -4,7 +4,7 @@
 **Document:** ApprovalService Architectural Design  
 **Version:** 0.1  
 **Date:** 2026-12-20  
-**Status:** Proposed  
+**Status:** Approved  
 **Destination:** `docs/03-architecture/approval-service-design.md`
 
 ---

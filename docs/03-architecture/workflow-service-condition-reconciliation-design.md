@@ -2,14 +2,16 @@
 
 **Project:** AI-Software-Development-Team  
 **Document:** `docs/03-architecture/workflow-service-condition-reconciliation-design.md`  
-**Version:** 0.1  
+**Version:** 0.2  
 **Date:** 2026-12-23  
 **Status:** Approved  
-**Component:** WorkflowService  
+**Component:** WorkflowService
+
 **Related documents:**
 - `workflow-service-design.md`
 - `workflow-service-design-amendment.md` v0.2
 - `workflow-service-interface.md` v0.3
+- `workflow-service-condition-reconciliation-interface-amendment.md` v0.2
 - `workflow-service-lifecycle-policies.md`
 - `workflow-service-lifecycle-policies-amendment.md`
 
@@ -28,12 +30,11 @@ The strategy must preserve:
 - WorkflowService as the sole owner of project-level lifecycle state.
 - Atomicity of each effective lifecycle reconciliation.
 - The prohibition against exposing an intermediate `ACTIVE` state when another blocking condition remains.
+- Safe handling of concurrent and reordered reconciliation requests.
 
 This document does not reopen or modify lifecycle decisions WP-01 through WP-17.
 
 ## 2. Approved lifecycle constraints
-
-The following constraints remain unchanged.
 
 ### 2.1 Operational statuses
 
@@ -83,9 +84,31 @@ The operational status represents the remaining progress-blocking condition:
 | Both approval and blocker conditions remain active | Preserve the current blocking status; do not transition between `WAITING_APPROVAL` and `BLOCKED` |
 | Neither condition remains active | `ACTIVE`, provided all other lifecycle invariants and prerequisites permit it |
 
-When both types of condition remain active, the existing status is retained. The second condition is recorded independently. This prevents an invalid direct transition and avoids implying that either condition has been resolved.
+When both types of condition remain active, the existing blocking status is retained. The second condition is recorded independently. This prevents an invalid direct transition and avoids implying that either condition has been resolved.
 
-The status is therefore a single operational representation, not a complete inventory of all outstanding conditions. The underlying approval and blocker records remain independently queryable.
+The status is a single operational representation, not a complete inventory of all outstanding conditions. The underlying approval and blocker records remain independently queryable.
+
+### 3.1 Initial `ACTIVE` state with both conditions present
+
+A special case occurs when the project is initially `ACTIVE` and both a required pending approval and a verified progression-blocking blocker become active concurrently.
+
+There is no previously established blocking status to preserve.
+
+The following rule applies:
+
+1. Each reconciliation request must independently verify its triggering condition through its authoritative source.
+2. Both requests must use lifecycle-version concurrency control.
+3. The first request that successfully commits an effective status change establishes the initial blocking status corresponding to its verified triggering condition.
+4. The competing request must not overwrite the committed status using its stale expected lifecycle version.
+5. The competing request may be reevaluated through a new controlled operation using the current lifecycle version.
+6. If both conditions remain active, the reevaluated operation preserves the already established blocking status.
+7. Both conditions remain independently recorded and traceable.
+
+Therefore, the first successfully committed reconciliation determines the initial representation, but event arrival order alone never establishes the result.
+
+This is a concurrency rule, not a business-priority rule.
+
+It does not imply that an approval has priority over a blocker or vice versa.
 
 ## 4. Reconciliation scenarios
 
@@ -100,11 +123,12 @@ An independent blocker appears.
 
 Required behavior:
 
-1. WorkflowService receives or discovers trusted evidence of the blocker.
-2. It persists the project-level blocker record.
-3. It verifies that the blocker is active and prevents ordinary progression.
-4. It retains `WAITING_APPROVAL`.
-5. It does not emit a status-change event.
+1. WorkflowService receives or discovers a reconciliation trigger.
+2. It verifies the blocker using authoritative evidence.
+3. It persists the project-level blocker record.
+4. It verifies that the blocker is active and prevents ordinary progression.
+5. It retains `WAITING_APPROVAL`.
+6. It does not emit a status-change event.
 
 Both conditions remain independently recorded.
 
@@ -171,6 +195,30 @@ Examples:
 
 No transition between the two blocking statuses is performed.
 
+### 4.6 Concurrent initial conditions from `ACTIVE`
+
+Initial state:
+
+- Project status: `ACTIVE`.
+- A required pending approval becomes active.
+- An independent progression-blocking blocker becomes active.
+- Two reconciliation requests may be submitted concurrently using the same expected lifecycle version.
+
+Required behavior:
+
+1. Each request verifies its triggering condition independently.
+2. The lifecycle version is checked as part of the atomic commitment.
+3. At most one request can commit the first effective lifecycle change for that version.
+4. The winning request establishes either `WAITING_APPROVAL` or `BLOCKED`, according to its verified triggering condition.
+5. The losing request cannot overwrite the winning status.
+6. The losing request must be rejected as stale or reevaluated through a new controlled operation.
+7. The reevaluation observes both current conditions.
+8. If both remain active, the already established blocking status is retained.
+9. No intermediate `ACTIVE` state is exposed during either operation.
+10. Both conditions remain independently queryable.
+
+If one condition has already resolved before reevaluation, the final result must reflect current authoritative evidence rather than the historical triggering event.
+
 ## 5. Atomic reconciliation
 
 A reconciliation is one logical lifecycle operation.
@@ -220,7 +268,7 @@ The logical path is audit information. It must not be represented as a sequence 
 
 The reconciliation record must be immutable after successful commitment. Corrections must use the established controlled correction mechanism.
 
-## 7. Triggering and coordination
+## 7. Triggering and authoritative condition evaluation
 
 Reconciliation may be requested after:
 
@@ -233,11 +281,54 @@ Events are triggers for reevaluation, not authoritative proof of current conditi
 
 WorkflowService must verify relevant conditions through its established read-only integration contracts.
 
-Event delivery may be duplicated or reordered. Reconciliation must therefore be idempotent and must evaluate current authoritative information rather than blindly applying an event's implied state.
+### 7.1 Event handling
 
-WorkflowCoordinator may coordinate the request, but it must not implement lifecycle reconciliation rules or modify WorkflowService state.
+Event delivery may be duplicated, delayed, or reordered.
 
-Orchestrator retains authorization authority.
+WorkflowService must therefore:
+
+1. Identify the project and triggering condition from the event reference.
+2. Validate the event contract and correlation information.
+3. Request a controlled reconciliation operation.
+4. Query current authoritative condition information.
+5. Apply lifecycle-version concurrency control.
+6. Persist the final outcome and applicable Outbox intent atomically.
+
+An event must never directly mutate lifecycle status based solely on its payload.
+
+Duplicate event delivery must not produce duplicate effective lifecycle changes.
+
+### 7.2 Authoritative queries
+
+Approval information must be obtained through the established ApprovalService query contract.
+
+Blocker information must be supported by the authoritative originating component and the established trusted blocker integration contracts.
+
+The reconciliation must evaluate all relevant conditions, including multiple pending approvals and multiple active blockers.
+
+A source that is unavailable, inconsistent, or unable to establish current condition status must not be treated as evidence of resolution.
+
+### 7.3 No global cross-component transaction
+
+WorkflowService does not establish a distributed transaction across ApprovalService, blocker-originating components, and its own persistence.
+
+The operation records the evidence references and source versions used for evaluation.
+
+If relevant evidence changes during evaluation, the operation must reject, safely reevaluate, or preserve uncertainty according to the available evidence.
+
+### 7.4 Event publication
+
+When the operational status changes, the shared Outbox may publish one final status-change event describing:
+
+- Previous confirmed status.
+- Final confirmed status.
+- Resulting lifecycle version.
+- Reconciliation reference.
+- Correlation identifier.
+
+No event may describe the internal `ACTIVE` step as a committed state.
+
+A reconciliation-completed event may communicate a completed evaluation, including a no-op, if required by the platform event catalogue.
 
 ## 8. Consistency and concurrency
 
@@ -252,6 +343,11 @@ At minimum:
 5. If relevant conditions change during evaluation, the operation must reject, retry through a controlled idempotent evaluation, or return an uncertain outcome as appropriate.
 6. Concurrent reconciliation requests must not produce conflicting final lifecycle states.
 7. A successful no-op must not create a false status-change event.
+8. The first successful reconciliation from `ACTIVE` establishes the initial blocking status for the committed lifecycle version.
+9. A competing stale request must not overwrite that result.
+10. Re-evaluation must use the current lifecycle version and current authoritative evidence.
+
+The first successful commitment is not a business-priority rule. It is the outcome of serialized lifecycle-version concurrency control.
 
 A failed or incomplete evidence evaluation must never enable ordinary workflow progression.
 
@@ -317,16 +413,19 @@ This design supplements:
 - `workflow-service-design.md`
 - `workflow-service-design-amendment.md`
 - `workflow-service-interface.md`
+- `workflow-service-condition-reconciliation-interface-amendment.md`
 - `workflow-service-lifecycle-policies.md`
 - `workflow-service-lifecycle-policies-amendment.md`
 - `workflow-service-test-strategy.md`
+- `workflow-service-condition-reconciliation-test-strategy-amendment.md`
 
-The interface amendment must define the public reconciliation operation and typed result.
+The interface amendment defines the public reconciliation operation and typed result.
 
-The test strategy amendment must define the corresponding unit, integration, concurrency, failure, recovery, and acceptance tests.
+The test strategy amendment defines the corresponding unit, integration, concurrency, failure, recovery, and acceptance tests.
 
 ## 13. Version history
 
 | Version | Date | Status | Description |
 |---|---|---|---|
 | 0.1 | 2026-12-23 | Approved | Initial design for atomic reconciliation of simultaneous approval and blocker conditions without changing the approved lifecycle transition matrix. |
+| 0.2 | 2026-12-23 | Approved | Adds explicit handling of concurrent initial conditions from `ACTIVE`, event-triggered reevaluation, authoritative condition queries, and lifecycle-version serialization. |

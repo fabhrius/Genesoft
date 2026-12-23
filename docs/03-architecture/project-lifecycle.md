@@ -4,7 +4,7 @@
 **Documento:** Project Lifecycle  
 **Versión:** 0.1  
 **Fecha:** 2026-12-04  
-**Estado:** Borrador para revisión
+**Estado:** Aprobado
 
 ---
 

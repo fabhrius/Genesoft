@@ -502,4 +502,4 @@ No lifecycle decision from WP-01 through WP-17 is reopened by this amendment.
 
 | Version | Date | Status | Description |
 |---|---|---|---|
-| 0.1 | 2026-12-22 | Proposed | Initial amendment aligning the WorkflowService architectural design with approved lifecycle decisions WP-01 through WP-17 and identifying remaining implementation clarifications. |
+| 0.1 | 2026-12-22 | Approved | Initial amendment aligning the WorkflowService architectural design with approved lifecycle decisions WP-01 through WP-17 and identifying remaining implementation clarifications. |

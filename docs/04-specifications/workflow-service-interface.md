@@ -2,7 +2,7 @@
 
 **Project:** AI-Software-Development-Team  
 **Document:** WorkflowService Interface Specification  
-**Version:** 0.2  
+**Version:** 0.3  
 **Date:** 2026-12-22  
 **Status:** Approved  
 **Destination:** `docs/04-specifications/workflow-service-interface.md`
@@ -298,6 +298,20 @@ class LifecycleHistoryRecordType(str, Enum):
     POLICY_MIGRATED = "POLICY_MIGRATED"
 ```
 
+### 4.13 LifecyclePolicyCompatibilityStatus
+
+```python
+class LifecyclePolicyCompatibilityStatus(str, Enum):
+    COMPATIBLE = "COMPATIBLE"
+    INCOMPATIBLE = "INCOMPATIBLE"
+    REQUIRES_REVIEW = "REQUIRES_REVIEW"
+    UNKNOWN = "UNKNOWN"
+```
+
+These statuses describe the result of evaluating a proposed migration between lifecycle policy versions.
+
+Their meanings and operational consequences are defined in section 16.
+
 ## 5. Core Data Contracts
 
 ### 5.1 LifecyclePolicyReference
@@ -390,6 +404,45 @@ class LifecycleTransition:
 ```
 
 Both values must belong to the enumeration associated with the dimension. Previous and new values must differ.
+
+### 5.7 LifecycleTransitionResult
+
+Represents the outcome of an ordinary phase or operational-status transition.
+
+```python
+@dataclass(frozen=True)
+class LifecycleTransitionResult:
+    status: LifecycleOperationStatus
+    operation_id: str
+    workflow_state: WorkflowStateSnapshot | None
+    transition: LifecycleTransition | None
+    error: PlatformError | None
+```
+
+The result must preserve the distinction between a confirmed transition, a valid no-op, a rejected operation, a known failure, and an outcome that cannot currently be established.
+
+The following consistency rules apply:
+
+| Status | Workflow state | Transition | Error |
+|---|---|---|---|
+| SUCCESS, effective transition | Required | Required | None |
+| SUCCESS, valid no-op | Required | None | None |
+| REJECTED | Optional | None | Required |
+| FAILED | Optional | None | Required |
+| UNKNOWN | Optional | Optional | Optional |
+
+Additional requirements:
+
+1. `operation_id` must identify the operation represented by the result.
+2. A successful effective transition must return the committed authoritative snapshot and the transition applied.
+3. A successful no-op may return the existing authoritative snapshot with no transition and no error.
+4. A rejected operation must not claim that a transition was applied.
+5. A failed operation must not fabricate a committed transition.
+6. `UNKNOWN` means the effective outcome cannot currently be established. It is not evidence of rollback or failure.
+7. A result with `UNKNOWN` must be reconciled using persisted operation, state, and history information before retry.
+8. An optional snapshot returned for `REJECTED`, `FAILED`, or `UNKNOWN` is informational and must not be interpreted as proof that the requested transition was applied.
+
+This result is the common typed result for `request_phase_transition` and `request_status_transition`.
 
 ## 6. Lifecycle Transition Policies
 
@@ -682,6 +735,12 @@ The expected version must match the current persisted lifecycle version.
 The transition must be validated against the current authoritative state, policy assignment, prerequisites, evidence, cross-dimensional invariants, and terminal restrictions.
 
 A successful transition must be committed atomically.
+
+The public transition methods return `LifecycleTransitionResult` as defined in section 5.7.
+
+A successful no-op is a valid operation outcome and must not increment the lifecycle version or create a false transition history record.
+
+An uncertain outcome must remain `UNKNOWN` until reconciliation establishes what was committed.
 
 ## 10. Transition Evaluation Contracts
 
@@ -1123,7 +1182,51 @@ class LifecyclePolicyMigrationRequest:
     idempotency_key: str
 ```
 
-### 16.2 LifecyclePolicyMigrationResult
+### 16.2 LifecyclePolicyCompatibilityIssue
+
+```python
+@dataclass(frozen=True)
+class LifecyclePolicyCompatibilityIssue:
+    code: str
+    description: str
+    affected_area: str
+```
+
+Each issue identifies a concrete compatibility concern affecting the proposed migration.
+
+`code` must be a stable machine-readable identifier. `description` provides an explanatory summary. `affected_area` identifies the relevant lifecycle concern, such as current state, prerequisites, tasks, approvals, artifacts, evidence, or policy assignment.
+
+### 16.3 LifecyclePolicyCompatibilityResult
+
+```python
+@dataclass(frozen=True)
+class LifecyclePolicyCompatibilityResult:
+    status: LifecyclePolicyCompatibilityStatus
+    issues: tuple[LifecyclePolicyCompatibilityIssue, ...]
+```
+
+The compatibility result is a typed assessment, not an authorization decision.
+
+The following semantics apply:
+
+| Status | Meaning | Migration consequence |
+|---|---|---|
+| COMPATIBLE | The evaluated target policy is compatible with the current project state and evaluated migration scope. | May proceed to the remaining authorization and migration checks. |
+| INCOMPATIBLE | The evaluation establishes one or more conditions that make the proposed migration unsafe or invalid. | Migration must be rejected. |
+| REQUIRES_REVIEW | Compatibility cannot be accepted automatically and requires explicit human or authorized policy review. | Must not proceed automatically. |
+| UNKNOWN | The evaluation could not establish compatibility because information was unavailable, inconsistent, or insufficient. | Must preserve uncertainty and must not be treated as compatible. |
+
+Additional requirements:
+
+1. An empty `issues` tuple does not independently establish compatibility. The `status` remains authoritative.
+2. `COMPATIBLE` is not authorization to migrate.
+3. `REQUIRES_REVIEW` does not grant permission to migrate.
+4. `UNKNOWN` must never be converted into `COMPATIBLE` by default.
+5. An incomplete compatibility evaluation must not be reported as successful.
+6. Exact compatibility rules between policy versions remain an implementation clarification.
+7. Compatibility evaluation must preserve the target and current policy references used in the assessment.
+
+### 16.4 LifecyclePolicyMigrationResult
 
 ```python
 @dataclass(frozen=True)
@@ -1132,11 +1235,15 @@ class LifecyclePolicyMigrationResult:
     operation_id: str
     previous_policy_reference: LifecyclePolicyReference
     new_policy_reference: LifecyclePolicyReference | None
-    compatibility_result: str
+    compatibility_result: LifecyclePolicyCompatibilityResult
     error: PlatformError | None
 ```
 
-### 16.3 Migration Requirements
+The result preserves the typed compatibility assessment even when migration is rejected or cannot be completed.
+
+A populated `new_policy_reference` identifies the policy assignment only when migration has been confirmed successful. It must not be interpreted as proof of migration for `UNKNOWN` outcomes.
+
+### 16.5 Migration Requirements
 
 Migration must:
 
@@ -1326,22 +1433,46 @@ The service must distinguish:
 
 The service must not execute a second effective transition.
 
-### 19.4 Operation Inspection
+### 19.4 Typed Operation Inspection
+
+Operation inspection must return a result whose type is determined by the operation being inspected.
+
+The operation result is not an arbitrary object.
+
+```python
+LifecycleOperationOutcome: TypeAlias = (
+    LifecycleInitializationResult
+    | LifecycleTransitionResult
+    | LifecycleCorrectionResult
+    | LifecyclePolicyMigrationResult
+)
+```
 
 ```python
 @dataclass(frozen=True)
 class LifecycleOperationQuery:
     operation_id: str
+```
 
-
+```python
 @dataclass(frozen=True)
 class LifecycleOperationQueryResult:
     operation: LifecycleOperationRecord | None
-    result: object | None
+    result: LifecycleOperationOutcome | None
     error: PlatformError | None
 ```
 
-The query must not initiate a lifecycle change.
+Consistency requirements:
+
+1. When `operation` is absent, `result` must be absent. The query may return a structured error explaining why the operation cannot be found or inspected.
+2. When an operation is known but its outcome is not yet established, `operation` must be present and `result` may be absent. The operation record must preserve its explicit state, including `UNKNOWN` where applicable.
+3. When a final typed result is available, `result` must correspond to the operation type recorded in `operation.operation_type`.
+4. An implementation must reject or report an inconsistent persisted result rather than coercing it into another result type.
+5. A query must not initiate, retry, or otherwise mutate the inspected lifecycle operation.
+6. The query must not fabricate a final result from incomplete operation metadata.
+7. An operation with an uncertain outcome must remain inspectable until reconciliation establishes its outcome or records that it remains unresolved.
+
+The union is intentionally limited to lifecycle operations that have a defined public result contract. New lifecycle operation types must extend this union explicitly.
 
 ## 20. Public WorkflowService Interface
 
@@ -1493,7 +1624,93 @@ These records must be persisted through internal repository contracts.
 
 WorkflowService must not use these repositories to modify policy definitions or underlying evidence owned by other components.
 
-### 21.5 Transaction Boundary
+### 21.5 LifecycleHistoryQueryPort
+
+The history query capability is defined as a read-only internal contract.
+
+```python
+class LifecycleHistoryQueryPort(Protocol):
+
+    def get_history(
+        self,
+        query: LifecycleHistoryQuery
+    ) -> LifecycleHistoryPage:
+        ...
+```
+
+Requirements:
+
+1. The port provides read-only access to lifecycle history.
+2. It does not create, update, or delete history records.
+3. It does not introduce a second history owner or an independent history store.
+4. The existing `LifecycleHistoryRepository` adapter may implement this port directly.
+5. If the repository itself is used as the query port, the implementation must preserve the same read-only contract for consumers.
+6. The port must not expose database-specific details or persistence mechanisms.
+
+The purpose of this contract is to make the history query dependency explicit without introducing another authoritative component.
+
+### 21.6 WorkflowUnitOfWork
+
+WorkflowService requires a local transaction boundary for lifecycle operations.
+
+The internal Unit of Work contract is:
+
+```python
+class WorkflowUnitOfWork(Protocol):
+
+    lifecycle_repository: LifecycleRepository
+    history_repository: LifecycleHistoryRepository
+    operation_repository: LifecycleOperationRepository
+
+    def commit(self) -> None:
+        ...
+
+    def rollback(self) -> None:
+        ...
+
+    def __enter__(self) -> "WorkflowUnitOfWork":
+        ...
+
+    def __exit__(
+        self,
+        exc_type,
+        exc,
+        traceback
+    ) -> None:
+        ...
+```
+
+The Unit of Work coordinates the persistence operations participating in one local WorkflowService transaction.
+
+Its transactional scope includes, as applicable:
+
+- Lifecycle state creation or update.
+- Lifecycle version changes.
+- Immutable lifecycle history records.
+- Lifecycle operation records and outcomes.
+- Policy assignment changes.
+- Evidence snapshot metadata and references.
+- Project-level blocker record changes.
+- Transactional Outbox publication intent.
+
+The repositories shown in the protocol identify the minimum core repository dependencies. Policy-assignment, evidence, and blocker repositories may be exposed through additional internal Unit of Work attributes or coordinated by the same transaction implementation.
+
+The concrete composition is an internal implementation detail.
+
+The following requirements apply:
+
+1. The Unit of Work must ensure that all participating local persistence operations share the same transaction boundary.
+2. A successful `commit()` confirms that the local transaction was committed.
+3. A rollback may be used only when the implementation can establish that the transaction was not committed.
+4. If commit outcome cannot be established, the operation must preserve `UNKNOWN` and use recovery rather than assume rollback.
+5. A transaction must not be reported as committed before the persistence mechanism confirms the commit.
+6. `__exit__` must not silently convert an uncertain commit outcome into a confirmed rollback.
+7. Outbox publication intent must participate in the same local transaction as the corresponding lifecycle changes.
+8. The Unit of Work does not provide a distributed transaction across other platform components.
+
+The Unit of Work is internal to WorkflowService. It is not exposed through the public `WorkflowService` interface or to WorkflowCoordinator and other consuming components.
+
+### 21.7 Transaction Boundary
 
 Each effective lifecycle operation must atomically persist, as applicable:
 
@@ -1506,7 +1723,7 @@ Each effective lifecycle operation must atomically persist, as applicable:
 7. Blocker record changes.
 8. Outbox publication intent.
 
-The concrete repository composition may use a Unit of Work or equivalent transaction abstraction.
+The concrete repository composition uses `WorkflowUnitOfWork` or an equivalent transaction abstraction that preserves all the semantics defined above.
 
 ## 22. Dependency Interfaces
 
@@ -1743,6 +1960,8 @@ Within WorkflowService, each effective lifecycle operation must atomically persi
 
 The operation must not expose a partially committed lifecycle transition.
 
+The transaction is coordinated through `WorkflowUnitOfWork` or an equivalent internal abstraction satisfying section 21.6.
+
 ### 26.2 External Evidence
 
 No global transaction is assumed across WorkflowService and other application components.
@@ -1826,6 +2045,11 @@ The following constraints are mandatory:
 20. Emergency Stop restrictions cannot be bypassed.
 21. Controlled corrections and policy migrations require explicit authorization.
 22. Historical lifecycle decisions retain their policy and evidence references.
+23. Lifecycle transition operations return the typed `LifecycleTransitionResult`.
+24. Lifecycle operation inspection uses the explicit `LifecycleOperationOutcome` union.
+25. Local persistence operations use one consistent transaction boundary, implemented through `WorkflowUnitOfWork` or an equivalent abstraction.
+26. History query access remains read-only and does not introduce a second history owner.
+27. Policy migration compatibility is represented by a typed result and must not be inferred from an unstructured string.
 
 ## 29. Open Implementation Clarifications
 
@@ -1865,6 +2089,8 @@ Precise compatibility rules between policy versions must be defined.
 
 Migration must fail safely when compatibility cannot be established.
 
+The compatibility contract is now explicitly typed. The detailed compatibility algorithm, issue catalogue, and policy-version comparison rules remain implementation clarifications.
+
 ### 29.7 Lifecycle Initialization Coordination
 
 The exact coordination and recovery flow between ProjectService creation and WorkflowService initialization must be finalized consistently with the existing ownership boundaries.
@@ -1872,6 +2098,18 @@ The exact coordination and recovery flow between ProjectService creation and Wor
 ### 29.8 History Retention
 
 History retention, archival, and export remain subject to platform-wide retention policy.
+
+### 29.9 Unit of Work Implementation
+
+The concrete repository composition, transaction lifecycle, and persistence adapter implementation for `WorkflowUnitOfWork` must be defined consistently with the platform persistence architecture.
+
+The internal contract and atomicity requirements are established by this specification. This clarification does not permit multiple independent commits for one effective lifecycle operation.
+
+### 29.10 Operation Outcome Serialization
+
+The persistence representation and reconstruction mechanism for the `LifecycleOperationOutcome` union must be defined.
+
+The implementation must preserve operation type, result type, and schema/version compatibility. It must not persist an untyped arbitrary object as the authoritative operation result.
 
 ## 30. Implementation Readiness
 
@@ -1889,6 +2127,8 @@ Before WorkflowService implementation begins, the following documentation must b
 
 No implementation may introduce competing lifecycle authority in WorkflowCoordinator, Orchestrator, TaskService, or another component.
 
+The implementation must also preserve the typed contracts and transaction semantics defined in this specification.
+
 ## 31. Conclusion
 
 This specification establishes the consolidated public and internal contracts required to implement WorkflowService as the authoritative owner of project lifecycle state.
@@ -1900,5 +2140,7 @@ The central contract boundary is:
 **WorkflowCoordinator requests and coordinates lifecycle progression. WorkflowService validates and applies lifecycle changes. Orchestrator authorizes and controls the operation.**
 
 The resulting contracts preserve the separation between project administration, lifecycle state, task state, approval decisions, artifact versions, logical workflow coordination, technical execution, and platform operational authority.
+
+The specification also establishes explicit typed outcomes for lifecycle transitions, operation inspection, and policy migration compatibility, together with a defined internal transaction boundary and read-only history query contract.
 
 Implementation must follow the approved policies and must not infer success from missing, unavailable, stale, inconsistent, or uncertain evidence.

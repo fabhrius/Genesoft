@@ -3,6 +3,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from ai_software_development_team.domain.workflow_service.enums import (
+    LifecycleOperationState,
+    LifecycleOperationStatus,
     ProjectOperationalStatus,
     ProjectPhase,
 )
@@ -79,4 +81,19 @@ class WorkflowStateSnapshot:
             and self.current_phase != ProjectPhase.DELIVERY
         ):
             raise ValueError("COMPLETED status requires DELIVERY phase")
+
+@dataclass(frozen=True)
+class LifecycleOperationRecord:
+    operation_id: str
+    project_id: str
+    operation_type: str
+    state: LifecycleOperationState
+    idempotency_key: str | None
+    request_fingerprint: str
+    result_status: LifecycleOperationStatus | None
+    lifecycle_version_before: int | None
+    lifecycle_version_after: int | None
+    created_at: datetime
+    updated_at: datetime
+
 

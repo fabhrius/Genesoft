@@ -1,0 +1,98 @@
+
+from enum import Enum
+
+
+class ProjectPhase(str, Enum):
+    INITIATION = "INITIATION"
+    REQUIREMENTS = "REQUIREMENTS"
+    ARCHITECTURE = "ARCHITECTURE"
+    IMPLEMENTATION = "IMPLEMENTATION"
+    VALIDATION = "VALIDATION"
+    DELIVERY = "DELIVERY"
+
+
+class ProjectOperationalStatus(str, Enum):
+    ACTIVE = "ACTIVE"
+    WAITING_APPROVAL = "WAITING_APPROVAL"
+    BLOCKED = "BLOCKED"
+    PAUSED = "PAUSED"
+    COMPLETED = "COMPLETED"
+    CANCELLED = "CANCELLED"
+
+
+class LifecycleDimension(str, Enum):
+    PHASE = "PHASE"
+    OPERATIONAL_STATUS = "OPERATIONAL_STATUS"
+
+
+class LifecycleOperationStatus(str, Enum):
+    SUCCESS = "SUCCESS"
+    REJECTED = "REJECTED"
+    FAILED = "FAILED"
+    UNKNOWN = "UNKNOWN"
+
+
+class LifecycleEvaluationStatus(str, Enum):
+    PERMITTED = "PERMITTED"
+    NOT_PERMITTED = "NOT_PERMITTED"
+    PREREQUISITE_UNSATISFIED = "PREREQUISITE_UNSATISFIED"
+    PREREQUISITE_UNAVAILABLE = "PREREQUISITE_UNAVAILABLE"
+    STATE_INCONSISTENT = "STATE_INCONSISTENT"
+    UNKNOWN = "UNKNOWN"
+
+
+class PrerequisiteStatus(str, Enum):
+    SATISFIED = "SATISFIED"
+    NOT_SATISFIED = "NOT_SATISFIED"
+    UNAVAILABLE = "UNAVAILABLE"
+    INCONSISTENT = "INCONSISTENT"
+    UNKNOWN = "UNKNOWN"
+
+
+class PrerequisiteRequirementType(str, Enum):
+    MANDATORY = "MANDATORY"
+    CONDITIONAL = "CONDITIONAL"
+
+
+class PrerequisiteApplicability(str, Enum):
+    REQUIRED = "REQUIRED"
+    NOT_APPLICABLE = "NOT_APPLICABLE"
+    UNKNOWN = "UNKNOWN"
+
+
+class LifecyclePolicyStatus(str, Enum):
+    DRAFT = "DRAFT"
+    APPROVED = "APPROVED"
+    ACTIVE = "ACTIVE"
+    SUPERSEDED = "SUPERSEDED"
+    RETIRED = "RETIRED"
+
+
+class LifecycleBlockerStatus(str, Enum):
+    ACTIVE = "ACTIVE"
+    RESOLVED = "RESOLVED"
+
+
+class LifecycleOperationState(str, Enum):
+    RECEIVED = "RECEIVED"
+    VALIDATING = "VALIDATING"
+    APPLYING = "APPLYING"
+    COMPLETED = "COMPLETED"
+    REJECTED = "REJECTED"
+    FAILED = "FAILED"
+    UNKNOWN = "UNKNOWN"
+
+
+class LifecycleHistoryRecordType(str, Enum):
+    INITIALIZED = "INITIALIZED"
+    PHASE_CHANGED = "PHASE_CHANGED"
+    STATUS_CHANGED = "STATUS_CHANGED"
+    CONTROLLED_CORRECTION = "CONTROLLED_CORRECTION"
+    POLICY_MIGRATED = "POLICY_MIGRATED"
+
+
+class LifecyclePolicyCompatibilityStatus(str, Enum):
+    COMPATIBLE = "COMPATIBLE"
+    INCOMPATIBLE = "INCOMPATIBLE"
+    REQUIRES_REVIEW = "REQUIRES_REVIEW"
+    UNKNOWN = "UNKNOWN"

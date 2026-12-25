@@ -37,3 +37,6 @@ Desktop.ini
 
 # Logs
 *.log
+
+# Ruff
+.ruff_cache

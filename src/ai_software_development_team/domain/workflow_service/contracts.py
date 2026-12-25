@@ -66,8 +66,38 @@ class LifecycleInvariantResult:
     violations: tuple[LifecycleInvariantViolation, ...]
 
 
-
 @dataclass(frozen=True)
 class LifecycleOperationQuery:
     operation_id: str
 
+
+@dataclass(frozen=True)
+class LifecycleInitializationRequest:
+    project_id: str
+    operation_id: str
+    correlation_id: str
+    causation_id: str | None = None
+    idempotency_key: str | None = None
+
+    def __post_init__(self) -> None:
+        for field_name in (
+            "project_id",
+            "operation_id",
+            "correlation_id",
+        ):
+            value = getattr(self, field_name)
+
+            if not isinstance(value, str):
+                raise TypeError(f"{field_name} must be a string")
+
+            if not value.strip():
+                raise ValueError(f"{field_name} must be a non-empty string")
+
+        for field_name in ("causation_id", "idempotency_key"):
+            value = getattr(self, field_name)
+
+            if value is not None and not isinstance(value, str):
+                raise TypeError(f"{field_name} must be a string or None")
+
+            if value is not None and not value.strip():
+                raise ValueError(f"{field_name} must be a non-empty string or None")

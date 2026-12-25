@@ -490,3 +490,55 @@ class PrerequisiteDefinition:
             )
 
 
+@dataclass(frozen=True)
+class PrerequisiteQuery:
+    project_id: str
+    prerequisite_code: str
+    lifecycle_dimension: LifecycleDimension
+    target_value: LifecycleValue
+    expected_workflow_version: int
+    policy_reference: LifecyclePolicyReference
+
+    def __post_init__(self) -> None:
+        for field_name in ("project_id", "prerequisite_code"):
+            value = getattr(self, field_name)
+
+            if not isinstance(value, str):
+                raise TypeError(f"{field_name} must be a string")
+
+            if not value.strip():
+                raise ValueError(f"{field_name} cannot be empty")
+
+        if not isinstance(self.lifecycle_dimension, LifecycleDimension):
+            raise TypeError(
+                "lifecycle_dimension must be a LifecycleDimension"
+            )
+
+        if self.lifecycle_dimension == LifecycleDimension.PHASE:
+            expected_type = ProjectPhase
+        else:
+            expected_type = ProjectOperationalStatus
+
+        if not isinstance(self.target_value, expected_type):
+            raise TypeError(
+                "target_value must belong to the enumeration "
+                "associated with lifecycle_dimension"
+            )
+
+        if (
+            isinstance(self.expected_workflow_version, bool)
+            or not isinstance(self.expected_workflow_version, int)
+        ):
+            raise TypeError("expected_workflow_version must be an integer")
+
+        if self.expected_workflow_version <= 0:
+            raise ValueError(
+                "expected_workflow_version must be a positive integer"
+            )
+
+        if not isinstance(self.policy_reference, LifecyclePolicyReference):
+            raise TypeError(
+                "policy_reference must be a LifecyclePolicyReference"
+            )
+
+

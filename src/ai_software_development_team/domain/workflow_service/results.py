@@ -57,3 +57,61 @@ class LifecycleTransitionResult:
                 raise ValueError("Rejected or failed results cannot contain a transition.")
             if self.error is None:
                 raise ValueError("Rejected or failed results require an error.")
+
+
+
+
+@dataclass(frozen=True)
+class LifecycleInitializationResult:
+    status: LifecycleOperationStatus
+    operation_id: str
+    workflow_state: WorkflowStateSnapshot | None
+    error: PlatformError | None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.status, LifecycleOperationStatus):
+            raise TypeError("status must be a LifecycleOperationStatus")
+
+        if not isinstance(self.operation_id, str):
+            raise TypeError("operation_id must be a string")
+
+        if not self.operation_id.strip():
+            raise ValueError("operation_id must be a non-empty string")
+
+        if self.workflow_state is not None and not isinstance(
+            self.workflow_state, WorkflowStateSnapshot
+        ):
+            raise TypeError("workflow_state must be a WorkflowStateSnapshot or None")
+
+        if self.error is not None and not isinstance(self.error, PlatformError):
+            raise TypeError("error must be a PlatformError or None")
+
+
+@dataclass(frozen=True)
+class WorkflowStateQueryResult:
+    workflow_state: WorkflowStateSnapshot | None
+    error: PlatformError | None
+
+    def __post_init__(self) -> None:
+        if self.workflow_state is not None and not isinstance(
+            self.workflow_state, WorkflowStateSnapshot
+        ):
+            raise TypeError(
+                "workflow_state must be a WorkflowStateSnapshot or None"
+            )
+
+        if self.error is not None and not isinstance(self.error, PlatformError):
+            raise TypeError("error must be a PlatformError or None")
+
+        if self.workflow_state is None and self.error is None:
+            raise ValueError(
+                "workflow_state and error cannot both be None"
+            )
+
+        if self.workflow_state is not None and self.error is not None:
+            raise ValueError(
+                "workflow_state and error cannot both be present"
+            )
+
+
+

@@ -101,3 +101,26 @@ class LifecycleInitializationRequest:
 
             if value is not None and not value.strip():
                 raise ValueError(f"{field_name} must be a non-empty string or None")
+
+
+@dataclass(frozen=True)
+class LifecycleInitializationDecision:
+    initial_phase: ProjectPhase
+    initial_status: ProjectOperationalStatus
+    policy_reference: LifecyclePolicyReference
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.initial_phase, ProjectPhase):
+            raise TypeError("initial_phase must be a ProjectPhase")
+
+        if not isinstance(self.initial_status, ProjectOperationalStatus):
+            raise TypeError(
+                "initial_status must be a ProjectOperationalStatus"
+            )
+
+        if not isinstance(self.policy_reference, LifecyclePolicyReference):
+            raise TypeError(
+                "policy_reference must be a LifecyclePolicyReference"
+            )
+
+

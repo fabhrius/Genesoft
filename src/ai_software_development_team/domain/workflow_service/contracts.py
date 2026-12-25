@@ -1,9 +1,15 @@
 
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import TypeAlias
 
+from ai_software_development_team.domain.shared.errors import PlatformError
 from ai_software_development_team.domain.workflow_service.enums import (
     LifecycleDimension,
+    LifecycleEvaluationStatus,
+    PrerequisiteApplicability,
+    PrerequisiteRequirementType,
+    PrerequisiteStatus,
     ProjectOperationalStatus,
     ProjectPhase,
 )
@@ -264,4 +270,223 @@ class OperationalStatusTransitionRequest:
                     raise TypeError(f"{field_name} must be a string or None")
                 if not value.strip():
                     raise ValueError(f"{field_name} cannot be empty")
+
+
+@dataclass(frozen=True)
+class LifecycleTransitionEvaluationRequest:
+    project_id: str
+    dimension: LifecycleDimension
+    target_value: LifecycleValue
+    expected_version: int
+    reason: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.project_id, str):
+            raise TypeError("project_id must be a string")
+        if not self.project_id.strip():
+            raise ValueError("project_id cannot be empty")
+
+        if not isinstance(self.dimension, LifecycleDimension):
+            raise TypeError("dimension must be a LifecycleDimension")
+
+        if self.dimension == LifecycleDimension.PHASE:
+            if not isinstance(self.target_value, ProjectPhase):
+                raise TypeError(
+                    "target_value must be a ProjectPhase when dimension is PHASE"
+                )
+        elif self.dimension == LifecycleDimension.OPERATIONAL_STATUS:
+            if not isinstance(self.target_value, ProjectOperationalStatus):
+                raise TypeError(
+                    "target_value must be a ProjectOperationalStatus "
+                    "when dimension is OPERATIONAL_STATUS"
+                )
+
+        if isinstance(self.expected_version, bool) or not isinstance(
+            self.expected_version, int
+        ):
+            raise TypeError("expected_version must be an integer")
+
+        if self.expected_version <= 0:
+            raise ValueError("expected_version must be greater than zero")
+
+        if not isinstance(self.reason, str):
+            raise TypeError("reason must be a string")
+        if not self.reason.strip():
+            raise ValueError("reason cannot be empty")
+
+
+@dataclass(frozen=True)
+class PrerequisiteEvaluation:
+    prerequisite_code: str
+    requirement_type: PrerequisiteRequirementType
+    applicability: PrerequisiteApplicability
+    status: PrerequisiteStatus
+    description: str
+    evidence_references: tuple["LifecycleEvidenceReference", ...]  # noqa: F821
+    policy_reference: LifecyclePolicyReference
+    evaluated_at: datetime
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.prerequisite_code, str):
+            raise TypeError("prerequisite_code must be a string")
+        if not self.prerequisite_code.strip():
+            raise ValueError("prerequisite_code cannot be empty")
+
+        if not isinstance(self.requirement_type, PrerequisiteRequirementType):
+            raise TypeError(
+                "requirement_type must be a PrerequisiteRequirementType"
+            )
+
+        if not isinstance(self.applicability, PrerequisiteApplicability):
+            raise TypeError(
+                "applicability must be a PrerequisiteApplicability"
+            )
+
+        if not isinstance(self.status, PrerequisiteStatus):
+            raise TypeError("status must be a PrerequisiteStatus")
+
+        if not isinstance(self.description, str):
+            raise TypeError("description must be a string")
+        if not self.description.strip():
+            raise ValueError("description cannot be empty")
+
+        if not isinstance(self.evidence_references, tuple):
+            raise TypeError("evidence_references must be a tuple")
+
+        if not isinstance(self.policy_reference, LifecyclePolicyReference):
+            raise TypeError(
+                "policy_reference must be a LifecyclePolicyReference"
+            )
+
+        if not isinstance(self.evaluated_at, datetime):
+            raise TypeError("evaluated_at must be a datetime")
+
+        if (
+            self.evaluated_at.tzinfo is None
+            or self.evaluated_at.utcoffset() != timedelta(0)
+        ):
+            raise ValueError("evaluated_at must be timezone-aware UTC")
+
+
+@dataclass(frozen=True)
+class LifecycleTransitionEvaluationResult:
+    status: LifecycleEvaluationStatus
+    project_id: str
+    dimension: LifecycleDimension
+    target_value: LifecycleValue
+    evaluated_version: int
+    policy_reference: LifecyclePolicyReference
+    prerequisites: tuple[PrerequisiteEvaluation, ...]
+    evidence_snapshot_id: str | None
+    evaluated_at: datetime
+    error: PlatformError | None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.status, LifecycleEvaluationStatus):
+            raise TypeError("status must be a LifecycleEvaluationStatus")
+
+        if not isinstance(self.project_id, str) or not self.project_id.strip():
+            raise ValueError("project_id must be a non-empty string")
+
+        if not isinstance(self.dimension, LifecycleDimension):
+            raise TypeError("dimension must be a LifecycleDimension")
+
+        expected_type = (
+            ProjectPhase
+            if self.dimension == LifecycleDimension.PHASE
+            else ProjectOperationalStatus
+        )
+
+        if not isinstance(self.target_value, expected_type):
+            raise TypeError("target_value does not match dimension")
+
+        if (
+            not isinstance(self.evaluated_version, int)
+            or isinstance(self.evaluated_version, bool)
+            or self.evaluated_version <= 0
+        ):
+            raise ValueError("evaluated_version must be a positive integer")
+
+        if not isinstance(self.policy_reference, LifecyclePolicyReference):
+            raise TypeError("policy_reference must be a LifecyclePolicyReference")
+
+        if not isinstance(self.prerequisites, tuple):
+            raise TypeError("prerequisites must be a tuple")
+
+        if not all(
+            isinstance(item, PrerequisiteEvaluation)
+            for item in self.prerequisites
+        ):
+            raise TypeError("prerequisites must contain PrerequisiteEvaluation instances")
+
+        if self.evidence_snapshot_id is not None:
+            if (
+                not isinstance(self.evidence_snapshot_id, str)
+                or not self.evidence_snapshot_id.strip()
+            ):
+                raise ValueError(
+                    "evidence_snapshot_id must be None or a non-empty string"
+                )
+
+        if not isinstance(self.evaluated_at, datetime):
+            raise TypeError("evaluated_at must be a datetime")
+
+        if (
+            self.evaluated_at.tzinfo is None
+            or self.evaluated_at.utcoffset() != timedelta(0)
+        ):
+            raise ValueError("evaluated_at must be a timezone-aware UTC datetime")
+
+        if self.error is not None and not isinstance(self.error, PlatformError):
+            raise TypeError("error must be a PlatformError or None")
+
+
+@dataclass(frozen=True)
+class PrerequisiteDefinition:
+    prerequisite_code: str
+    target_dimension: LifecycleDimension
+    target_value: LifecycleValue
+    requirement_type: PrerequisiteRequirementType
+    evidence_source: str
+    policy_reference: LifecyclePolicyReference
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.prerequisite_code, str):
+            raise TypeError("prerequisite_code must be a string")
+
+        if not self.prerequisite_code.strip():
+            raise ValueError("prerequisite_code cannot be empty")
+
+        if not isinstance(self.target_dimension, LifecycleDimension):
+            raise TypeError("target_dimension must be a LifecycleDimension")
+
+        if self.target_dimension == LifecycleDimension.PHASE:
+            expected_type = ProjectPhase
+        else:
+            expected_type = ProjectOperationalStatus
+
+        if not isinstance(self.target_value, expected_type):
+            raise TypeError(
+                "target_value must belong to the enumeration "
+                "associated with target_dimension"
+            )
+
+        if not isinstance(
+            self.requirement_type, PrerequisiteRequirementType
+        ):
+            raise TypeError(
+                "requirement_type must be a PrerequisiteRequirementType"
+            )
+
+        if not isinstance(self.evidence_source, str):
+            raise TypeError("evidence_source must be a string")
+
+        if not self.evidence_source.strip():
+            raise ValueError("evidence_source cannot be empty")
+
+        if not isinstance(self.policy_reference, LifecyclePolicyReference):
+            raise TypeError(
+                "policy_reference must be a LifecyclePolicyReference"
+            )
+
 

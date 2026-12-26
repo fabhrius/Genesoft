@@ -179,3 +179,60 @@ class EvidenceEvaluationRecord:
             )
 
 
+@dataclass(frozen=True)
+class LifecycleEvidenceSnapshot:
+    evidence_snapshot_id: str
+    project_id: str
+    evaluated_lifecycle_version: int
+    policy_reference: LifecyclePolicyReference
+    evaluations: tuple[EvidenceEvaluationRecord, ...]
+    created_at: datetime
+
+    def __post_init__(self) -> None:
+        for field_name in (
+            "evidence_snapshot_id",
+            "project_id",
+        ):
+            value = getattr(self, field_name)
+
+            if not isinstance(value, str):
+                raise TypeError(f"{field_name} must be a string")
+
+            if not value.strip():
+                raise ValueError(f"{field_name} must be a non-empty string")
+
+        if (
+            isinstance(self.evaluated_lifecycle_version, bool)
+            or not isinstance(self.evaluated_lifecycle_version, int)
+            or self.evaluated_lifecycle_version <= 0
+        ):
+            raise ValueError(
+                "evaluated_lifecycle_version must be a positive integer"
+            )
+
+        if not isinstance(self.policy_reference, LifecyclePolicyReference):
+            raise TypeError(
+                "policy_reference must be a LifecyclePolicyReference"
+            )
+
+        if not isinstance(self.evaluations, tuple):
+            raise TypeError("evaluations must be a tuple")
+
+        if not all(
+            isinstance(evaluation, EvidenceEvaluationRecord)
+            for evaluation in self.evaluations
+        ):
+            raise TypeError(
+                "evaluations must contain EvidenceEvaluationRecord instances"
+            )
+
+        if not isinstance(self.created_at, datetime):
+            raise TypeError("created_at must be a datetime")
+
+        if (
+            self.created_at.tzinfo is None
+            or self.created_at.utcoffset() != timedelta(0)
+        ):
+            raise ValueError("created_at must be timezone-aware UTC")
+
+

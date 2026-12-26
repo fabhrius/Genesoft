@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from ai_software_development_team.domain.workflow_service.enums import (
+    LifecycleBlockerStatus,
     LifecycleOperationState,
     LifecycleOperationStatus,
     PrerequisiteApplicability,
@@ -234,5 +235,73 @@ class LifecycleEvidenceSnapshot:
             or self.created_at.utcoffset() != timedelta(0)
         ):
             raise ValueError("created_at must be timezone-aware UTC")
+
+
+@dataclass(frozen=True)
+class LifecycleBlockerRecord:
+    blocker_id: str
+    project_id: str
+    category: str
+    description: str
+    evidence_reference: LifecycleEvidenceReference
+    status: LifecycleBlockerStatus
+    created_at: datetime
+    resolved_at: datetime | None
+    resolution_reference: str | None
+
+    def __post_init__(self) -> None:
+        for field_name in (
+            "blocker_id",
+            "project_id",
+            "category",
+            "description",
+        ):
+            value = getattr(self, field_name)
+
+            if not isinstance(value, str):
+                raise TypeError(f"{field_name} must be a string")
+
+            if not value.strip():
+                raise ValueError(f"{field_name} must be a non-empty string")
+
+        if not isinstance(
+            self.evidence_reference,
+            LifecycleEvidenceReference,
+        ):
+            raise TypeError(
+                "evidence_reference must be a LifecycleEvidenceReference"
+            )
+
+        if not isinstance(self.status, LifecycleBlockerStatus):
+            raise TypeError("status must be a LifecycleBlockerStatus")
+
+        for field_name, timestamp in (
+            ("created_at", self.created_at),
+            ("resolved_at", self.resolved_at),
+        ):
+            if timestamp is None and field_name == "resolved_at":
+                continue
+
+            if not isinstance(timestamp, datetime):
+                raise TypeError(f"{field_name} must be a datetime")
+
+            if (
+                timestamp.tzinfo is None
+                or timestamp.utcoffset() != timedelta(0)
+            ):
+                raise ValueError(
+                    f"{field_name} must be timezone-aware UTC"
+                )
+
+        if self.resolution_reference is not None:
+            if not isinstance(self.resolution_reference, str):
+                raise TypeError(
+                    "resolution_reference must be a string or None"
+                )
+
+            if not self.resolution_reference.strip():
+                raise ValueError(
+                    "resolution_reference must be a non-empty string or None"
+                )
 
 

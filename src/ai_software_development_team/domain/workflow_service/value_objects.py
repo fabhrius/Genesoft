@@ -5,6 +5,9 @@ from datetime import datetime, timedelta
 from ai_software_development_team.domain.workflow_service.enums import (
     LifecycleOperationState,
     LifecycleOperationStatus,
+    PrerequisiteApplicability,
+    PrerequisiteRequirementType,
+    PrerequisiteStatus,
     ProjectOperationalStatus,
     ProjectPhase,
 )
@@ -134,3 +137,45 @@ class LifecycleEvidenceReference:
             or self.observed_at.utcoffset() != timedelta(0)
         ):
             raise ValueError("observed_at must be timezone-aware UTC")
+
+
+@dataclass(frozen=True)
+class EvidenceEvaluationRecord:
+    prerequisite_code: str
+    requirement_type: PrerequisiteRequirementType
+    applicability: PrerequisiteApplicability
+    status: PrerequisiteStatus
+    evidence_references: tuple[LifecycleEvidenceReference, ...]
+
+    def __post_init__(self) -> None:
+        if (
+            not isinstance(self.prerequisite_code, str)
+            or not self.prerequisite_code.strip()
+        ):
+            raise ValueError("prerequisite_code must be a non-empty string")
+
+        if not isinstance(self.requirement_type, PrerequisiteRequirementType):
+            raise TypeError(
+                "requirement_type must be a PrerequisiteRequirementType"
+            )
+
+        if not isinstance(self.applicability, PrerequisiteApplicability):
+            raise TypeError(
+                "applicability must be a PrerequisiteApplicability"
+            )
+
+        if not isinstance(self.status, PrerequisiteStatus):
+            raise TypeError("status must be a PrerequisiteStatus")
+
+        if not isinstance(self.evidence_references, tuple):
+            raise TypeError("evidence_references must be a tuple")
+
+        if not all(
+            isinstance(reference, LifecycleEvidenceReference)
+            for reference in self.evidence_references
+        ):
+            raise TypeError(
+                "evidence_references must contain LifecycleEvidenceReference instances"
+            )
+
+

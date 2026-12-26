@@ -1,7 +1,7 @@
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import TypeAlias
+from typing import Protocol, TypeAlias
 
 from ai_software_development_team.domain.shared.errors import PlatformError
 from ai_software_development_team.domain.workflow_service.enums import (
@@ -540,5 +540,89 @@ class PrerequisiteQuery:
             raise TypeError(
                 "policy_reference must be a LifecyclePolicyReference"
             )
+
+
+@dataclass(frozen=True)
+class PrerequisiteEvidence:
+    prerequisite_code: str
+    status: PrerequisiteStatus
+    source_component: str
+    source_reference: str | None
+    source_version: str | None
+    observed_at: datetime
+    description: str | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.prerequisite_code, str):
+            raise TypeError("prerequisite_code must be a string")
+        if not self.prerequisite_code.strip():
+            raise ValueError("prerequisite_code cannot be empty")
+
+        if not isinstance(self.status, PrerequisiteStatus):
+            raise TypeError("status must be a PrerequisiteStatus")
+
+        if not isinstance(self.source_component, str):
+            raise TypeError("source_component must be a string")
+        if not self.source_component.strip():
+            raise ValueError("source_component cannot be empty")
+
+        for field_name in ("source_reference", "source_version"):
+            value = getattr(self, field_name)
+
+            if value is not None and not isinstance(value, str):
+                raise TypeError(f"{field_name} must be a string or None")
+
+            if value is not None and not value.strip():
+                raise ValueError(f"{field_name} cannot be empty")
+
+        if self.source_reference is None and self.source_version is None:
+            raise ValueError(
+                "at least one of source_reference or source_version "
+                "must be provided"
+            )
+
+        if not isinstance(self.observed_at, datetime):
+            raise TypeError("observed_at must be a datetime")
+
+        if (
+            self.observed_at.tzinfo is None
+            or self.observed_at.utcoffset() != timedelta(0)
+        ):
+            raise ValueError("observed_at must be timezone-aware UTC")
+
+        if self.description is not None:
+            if not isinstance(self.description, str):
+                raise TypeError("description must be a string or None")
+            if not self.description.strip():
+                raise ValueError("description cannot be empty")
+
+
+@dataclass(frozen=True)
+class PrerequisiteEvaluationResult:
+    evaluations: tuple[PrerequisiteEvaluation, ...]
+    overall_status: PrerequisiteStatus
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.evaluations, tuple):
+            raise TypeError("evaluations must be a tuple")
+
+        if not all(
+            isinstance(item, PrerequisiteEvaluation)
+            for item in self.evaluations
+        ):
+            raise TypeError(
+                "evaluations must contain PrerequisiteEvaluation instances"
+            )
+
+        if not isinstance(self.overall_status, PrerequisiteStatus):
+            raise TypeError("overall_status must be a PrerequisiteStatus")
+
+
+class PrerequisiteEvaluator(Protocol):
+    def evaluate(
+        self,
+        query: PrerequisiteQuery,
+    ) -> PrerequisiteEvaluationResult:
+        ...
 
 

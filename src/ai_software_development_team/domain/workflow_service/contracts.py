@@ -14,6 +14,7 @@ from ai_software_development_team.domain.workflow_service.enums import (
     ProjectPhase,
 )
 from ai_software_development_team.domain.workflow_service.value_objects import (
+    LifecycleEvidenceReference,
     LifecyclePolicyReference,
 )
 
@@ -322,7 +323,7 @@ class PrerequisiteEvaluation:
     applicability: PrerequisiteApplicability
     status: PrerequisiteStatus
     description: str
-    evidence_references: tuple["LifecycleEvidenceReference", ...]  # noqa: F821
+    evidence_references: tuple["LifecycleEvidenceReference", ...]
     policy_reference: LifecyclePolicyReference
     evaluated_at: datetime
 
@@ -352,6 +353,14 @@ class PrerequisiteEvaluation:
 
         if not isinstance(self.evidence_references, tuple):
             raise TypeError("evidence_references must be a tuple")
+
+        if not all(
+            isinstance(item, LifecycleEvidenceReference)
+            for item in self.evidence_references
+        ):
+            raise TypeError(
+                "evidence_references must contain LifecycleEvidenceReference instances"
+    )
 
         if not isinstance(self.policy_reference, LifecyclePolicyReference):
             raise TypeError(

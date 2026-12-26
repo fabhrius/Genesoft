@@ -97,3 +97,40 @@ class LifecycleOperationRecord:
     updated_at: datetime
 
 
+@dataclass(frozen=True)
+class LifecycleEvidenceReference:
+    evidence_id: str
+    source_component: str
+    source_object_id: str
+    source_version: str | None
+    observed_at: datetime
+
+    def __post_init__(self) -> None:
+        for field_name in (
+            "evidence_id",
+            "source_component",
+            "source_object_id",
+        ):
+            value = getattr(self, field_name)
+
+            if not isinstance(value, str):
+                raise TypeError(f"{field_name} must be a string")
+
+            if not value.strip():
+                raise ValueError(f"{field_name} must be a non-empty string")
+
+        if self.source_version is not None:
+            if not isinstance(self.source_version, str):
+                raise TypeError("source_version must be a string or None")
+
+            if not self.source_version.strip():
+                raise ValueError("source_version must be a non-empty string or None")
+
+        if not isinstance(self.observed_at, datetime):
+            raise TypeError("observed_at must be a datetime")
+
+        if (
+            self.observed_at.tzinfo is None
+            or self.observed_at.utcoffset() != timedelta(0)
+        ):
+            raise ValueError("observed_at must be timezone-aware UTC")

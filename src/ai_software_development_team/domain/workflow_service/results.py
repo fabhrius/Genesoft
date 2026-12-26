@@ -1,14 +1,17 @@
-
 from dataclasses import dataclass
+from typing import TypeAlias
 
 from ai_software_development_team.domain.shared import PlatformError
 from ai_software_development_team.domain.workflow_service.contracts import (
+    LifecycleCorrectionResult,
+    LifecyclePolicyMigrationResult,
     LifecycleTransition,
 )
 from ai_software_development_team.domain.workflow_service.enums import (
     LifecycleOperationStatus,
 )
 from ai_software_development_team.domain.workflow_service.value_objects import (
+    LifecycleOperationRecord,
     WorkflowStateSnapshot,
 )
 
@@ -115,3 +118,55 @@ class WorkflowStateQueryResult:
 
 
 
+LifecycleOperationOutcome: TypeAlias = (
+    LifecycleInitializationResult
+    | LifecycleTransitionResult
+    | LifecycleCorrectionResult
+    | LifecyclePolicyMigrationResult
+)
+
+
+@dataclass(frozen=True)
+class LifecycleOperationQueryResult:
+    operation: LifecycleOperationRecord | None
+    result: LifecycleOperationOutcome | None
+    error: PlatformError | None
+
+    def __post_init__(self) -> None:
+        if self.operation is not None and not isinstance(
+            self.operation,
+            LifecycleOperationRecord,
+        ):
+            raise TypeError(
+                "operation must be a LifecycleOperationRecord or None"
+            )
+
+        if self.result is not None and not isinstance(
+            self.result,
+            (
+                LifecycleInitializationResult,
+                LifecycleTransitionResult,
+                LifecycleCorrectionResult,
+                LifecyclePolicyMigrationResult,
+            ),
+        ):
+            raise TypeError(
+                "result must be a supported LifecycleOperationOutcome or None"
+            )
+
+        if self.error is not None and not isinstance(
+            self.error,
+            PlatformError,
+        ):
+            raise TypeError("error must be a PlatformError or None")
+
+        if self.operation is None and self.result is not None:
+            raise ValueError(
+                "result cannot be present when operation is absent"
+            )
+
+        if self.operation is not None and self.result is not None:
+            if self.operation.operation_id != self.result.operation_id:
+                raise ValueError(
+                    "operation and result must have the same operation_id"
+                )

@@ -7,6 +7,7 @@ from ai_software_development_team.domain.shared.errors import PlatformError
 from ai_software_development_team.domain.workflow_service.enums import (
     LifecycleDimension,
     LifecycleEvaluationStatus,
+    LifecycleOperationStatus,
     PrerequisiteApplicability,
     PrerequisiteRequirementType,
     PrerequisiteStatus,
@@ -16,6 +17,7 @@ from ai_software_development_team.domain.workflow_service.enums import (
 from ai_software_development_team.domain.workflow_service.value_objects import (
     LifecycleEvidenceReference,
     LifecyclePolicyReference,
+    WorkflowStateSnapshot,
 )
 
 LifecycleValue: TypeAlias = ProjectPhase | ProjectOperationalStatus
@@ -633,5 +635,127 @@ class PrerequisiteEvaluator(Protocol):
         query: PrerequisiteQuery,
     ) -> PrerequisiteEvaluationResult:
         ...
+
+
+@dataclass(frozen=True)
+class LifecycleCorrectionRequest:
+    project_id: str
+    expected_version: int
+    correction_operation_id: str
+    corrected_phase: ProjectPhase | None
+    corrected_status: ProjectOperationalStatus | None
+    reason: str
+    evidence_references: tuple[LifecycleEvidenceReference, ...]
+    correlation_id: str
+    causation_id: str | None
+    idempotency_key: str
+
+    def __post_init__(self) -> None:
+        required_strings = {
+            "project_id": self.project_id,
+            "correction_operation_id": self.correction_operation_id,
+            "reason": self.reason,
+            "correlation_id": self.correlation_id,
+            "idempotency_key": self.idempotency_key,
+        }
+
+        for field_name, value in required_strings.items():
+            if not isinstance(value, str):
+                raise TypeError(f"{field_name} must be a string")
+
+            if not value.strip():
+                raise ValueError(f"{field_name} cannot be empty")
+
+        if (
+            isinstance(self.expected_version, bool)
+            or not isinstance(self.expected_version, int)
+        ):
+            raise TypeError("expected_version must be an integer")
+
+        if self.expected_version <= 0:
+            raise ValueError("expected_version must be greater than zero")
+
+        if self.corrected_phase is not None:
+            if not isinstance(self.corrected_phase, ProjectPhase):
+                raise TypeError(
+                    "corrected_phase must be a ProjectPhase or None"
+                )
+
+        if self.corrected_status is not None:
+            if not isinstance(
+                self.corrected_status,
+                ProjectOperationalStatus,
+            ):
+                raise TypeError(
+                    "corrected_status must be a "
+                    "ProjectOperationalStatus or None"
+                )
+
+        if (
+            self.corrected_phase is None
+            and self.corrected_status is None
+        ):
+            raise ValueError(
+                "at least one corrected lifecycle dimension must be supplied"
+            )
+
+        if not isinstance(self.evidence_references, tuple):
+            raise TypeError("evidence_references must be a tuple")
+
+        if not all(
+            isinstance(reference, LifecycleEvidenceReference)
+            for reference in self.evidence_references
+        ):
+            raise TypeError(
+                "evidence_references must contain "
+                "LifecycleEvidenceReference instances"
+            )
+
+        if self.causation_id is not None:
+            if not isinstance(self.causation_id, str):
+                raise TypeError("causation_id must be a string or None")
+
+            if not self.causation_id.strip():
+                raise ValueError("causation_id cannot be empty")
+
+
+@dataclass(frozen=True)
+class LifecycleCorrectionResult:
+    status: LifecycleOperationStatus
+    operation_id: str
+    workflow_state: WorkflowStateSnapshot | None
+    history_record_id: str | None
+    error: PlatformError | None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.status, LifecycleOperationStatus):
+            raise TypeError(
+                "status must be a LifecycleOperationStatus"
+            )
+
+        if not isinstance(self.operation_id, str):
+            raise TypeError("operation_id must be a string")
+
+        if not self.operation_id.strip():
+            raise ValueError("operation_id cannot be empty")
+
+        if self.workflow_state is not None:
+            if not isinstance(self.workflow_state, WorkflowStateSnapshot):
+                raise TypeError(
+                    "workflow_state must be a WorkflowStateSnapshot or None"
+                )
+
+        if self.history_record_id is not None:
+            if not isinstance(self.history_record_id, str):
+                raise TypeError(
+                    "history_record_id must be a string or None"
+                )
+
+            if not self.history_record_id.strip():
+                raise ValueError("history_record_id cannot be empty")
+
+        if self.error is not None:
+            if not isinstance(self.error, PlatformError):
+                raise TypeError("error must be a PlatformError or None")
 
 

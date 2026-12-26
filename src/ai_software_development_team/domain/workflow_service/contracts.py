@@ -1042,3 +1042,91 @@ class LifecycleHistoryRecord:
             raise ValueError("recorded_at must be timezone-aware UTC")
 
 
+@dataclass(frozen=True)
+class LifecycleHistoryQuery:
+    project_id: str
+    page_size: int
+    cursor: str | None = None
+    dimension: LifecycleDimension | None = None
+    from_timestamp: datetime | None = None
+    to_timestamp: datetime | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.project_id, str):
+            raise TypeError("project_id must be a string")
+
+        if not self.project_id.strip():
+            raise ValueError("project_id cannot be empty")
+
+        if isinstance(self.page_size, bool) or not isinstance(
+            self.page_size, int
+        ):
+            raise TypeError("page_size must be an integer")
+
+        if self.page_size <= 0:
+            raise ValueError("page_size must be positive")
+
+        if self.cursor is not None:
+            if not isinstance(self.cursor, str):
+                raise TypeError("cursor must be a string or None")
+
+            if not self.cursor.strip():
+                raise ValueError("cursor cannot be empty")
+
+        if self.dimension is not None:
+            if not isinstance(self.dimension, LifecycleDimension):
+                raise TypeError(
+                    "dimension must be a LifecycleDimension or None"
+                )
+
+        for field_name in ("from_timestamp", "to_timestamp"):
+            value = getattr(self, field_name)
+
+            if value is not None:
+                if not isinstance(value, datetime):
+                    raise TypeError(
+                        f"{field_name} must be a datetime or None"
+                    )
+
+                if (
+                    value.tzinfo is None
+                    or value.utcoffset() != timedelta(0)
+                ):
+                    raise ValueError(
+                        f"{field_name} must be timezone-aware UTC"
+                    )
+
+        if (
+            self.from_timestamp is not None
+            and self.to_timestamp is not None
+            and self.from_timestamp > self.to_timestamp
+        ):
+            raise ValueError(
+                "from_timestamp cannot be later than to_timestamp"
+            )
+
+
+@dataclass(frozen=True)
+class LifecycleHistoryPage:
+    items: tuple[LifecycleHistoryRecord, ...]
+    next_cursor: str | None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.items, tuple):
+            raise TypeError("items must be a tuple")
+
+        if not all(
+            isinstance(item, LifecycleHistoryRecord)
+            for item in self.items
+        ):
+            raise TypeError(
+                "items must contain only LifecycleHistoryRecord instances"
+            )
+
+        if self.next_cursor is not None:
+            if not isinstance(self.next_cursor, str):
+                raise TypeError("next_cursor must be a string or None")
+            if not self.next_cursor.strip():
+                raise ValueError("next_cursor cannot be empty")
+
+

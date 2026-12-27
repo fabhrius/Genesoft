@@ -1,0 +1,317 @@
+
+from dataclasses import FrozenInstanceError
+from datetime import UTC, datetime
+
+import pytest
+
+from ai_software_development_team.application.workflow_coordinator.contracts import (
+    WorkflowCoordinationRequest,
+    WorkflowCoordinationSnapshot,
+)
+from ai_software_development_team.application.workflow_coordinator.enums import (
+    CoordinationStatus,
+    # WorkflowEvaluationOutcome,
+    WorkflowTriggerType,
+)
+from ai_software_development_team.domain.shared.errors import (
+    PlatformError,
+    PlatformErrorCategory,
+)
+
+
+def create_valid_request() -> WorkflowCoordinationRequest:
+    return WorkflowCoordinationRequest(
+        project_id="project-001",
+        trigger_type=WorkflowTriggerType.USER_REQUEST,
+        trigger_reference=None,
+        correlation_id="correlation-001",
+        causation_id=None,
+        requested_by="user-001",
+        operation_id="operation-001",
+        idempotency_key="idempotency-001",
+        contract_version="0.2",
+    )
+
+
+def create_valid_snapshot() -> WorkflowCoordinationSnapshot:
+    now = datetime.now(UTC)
+
+    return WorkflowCoordinationSnapshot(
+        coordination_id="coordination-001",
+        project_id="project-001",
+        trigger_type=WorkflowTriggerType.USER_REQUEST,
+        trigger_reference=None,
+        status=CoordinationStatus.PENDING,
+        evaluation_outcome=None,
+        correlation_id="correlation-001",
+        causation_id=None,
+        operation_id="operation-001",
+        created_at=now,
+        updated_at=now,
+        completed_at=None,
+        version=1,
+        error=None,
+    )
+
+
+def test_workflow_coordination_request_can_be_created():
+    request = create_valid_request()
+
+    assert request.project_id == "project-001"
+    assert request.trigger_type is WorkflowTriggerType.USER_REQUEST
+    assert request.requested_by == "user-001"
+    assert request.operation_id == "operation-001"
+    assert request.idempotency_key == "idempotency-001"
+
+
+@pytest.mark.parametrize(
+    "field_name",
+    [
+        "project_id",
+        "correlation_id",
+        "requested_by",
+        "operation_id",
+        "idempotency_key",
+        "contract_version",
+    ],
+)
+@pytest.mark.parametrize("value", ["", "   "])
+def test_request_rejects_empty_required_strings(field_name, value):
+    values = {
+        "project_id": "project-001",
+        "trigger_type": WorkflowTriggerType.USER_REQUEST,
+        "trigger_reference": None,
+        "correlation_id": "correlation-001",
+        "causation_id": None,
+        "requested_by": "user-001",
+        "operation_id": "operation-001",
+        "idempotency_key": "idempotency-001",
+        "contract_version": "0.2",
+    }
+    values[field_name] = value
+
+    with pytest.raises(ValueError):
+        WorkflowCoordinationRequest(**values)
+
+
+@pytest.mark.parametrize(
+    "field_name",
+    [
+        "project_id",
+        "correlation_id",
+        "requested_by",
+        "operation_id",
+        "idempotency_key",
+        "contract_version",
+    ],
+)
+def test_request_rejects_invalid_required_string_types(field_name):
+    values = {
+        "project_id": "project-001",
+        "trigger_type": WorkflowTriggerType.USER_REQUEST,
+        "trigger_reference": None,
+        "correlation_id": "correlation-001",
+        "causation_id": None,
+        "requested_by": "user-001",
+        "operation_id": "operation-001",
+        "idempotency_key": "idempotency-001",
+        "contract_version": "0.2",
+    }
+    values[field_name] = 123
+
+    with pytest.raises(TypeError):
+        WorkflowCoordinationRequest(**values)
+
+
+def test_request_rejects_invalid_trigger_type():
+    with pytest.raises(TypeError):
+        WorkflowCoordinationRequest(
+            project_id="project-001",
+            trigger_type="USER_REQUEST",
+            trigger_reference=None,
+            correlation_id="correlation-001",
+            causation_id=None,
+            requested_by="user-001",
+            operation_id="operation-001",
+            idempotency_key="idempotency-001",
+            contract_version="0.2",
+        )
+
+
+@pytest.mark.parametrize("field_name", ["trigger_reference", "causation_id"])
+@pytest.mark.parametrize("value", ["", "   "])
+def test_request_rejects_empty_optional_strings(field_name, value):
+    values = {
+        "project_id": "project-001",
+        "trigger_type": WorkflowTriggerType.USER_REQUEST,
+        "trigger_reference": None,
+        "correlation_id": "correlation-001",
+        "causation_id": None,
+        "requested_by": "user-001",
+        "operation_id": "operation-001",
+        "idempotency_key": "idempotency-001",
+        "contract_version": "0.2",
+    }
+    values[field_name] = value
+
+    with pytest.raises(ValueError):
+        WorkflowCoordinationRequest(**values)
+
+
+def test_request_is_immutable():
+    request = create_valid_request()
+
+    with pytest.raises(FrozenInstanceError):
+        request.project_id = "another-project"
+
+
+def test_workflow_coordination_snapshot_can_be_created():
+    snapshot = create_valid_snapshot()
+
+    assert snapshot.coordination_id == "coordination-001"
+    assert snapshot.project_id == "project-001"
+    assert snapshot.status is CoordinationStatus.PENDING
+    assert snapshot.evaluation_outcome is None
+    assert snapshot.version == 1
+
+
+def test_snapshot_accepts_platform_error():
+    error = PlatformError(
+        code="INTERNAL_ERROR",
+        category=PlatformErrorCategory.INTERNAL,
+        message="An internal error occurred.",
+    )
+
+    snapshot = create_valid_snapshot()
+    snapshot = WorkflowCoordinationSnapshot(
+        **{
+            **snapshot.__dict__,
+            "error": error,
+        }
+    )
+
+    assert snapshot.error is error
+
+
+@pytest.mark.parametrize(
+    "field_name",
+    [
+        "coordination_id",
+        "project_id",
+        "correlation_id",
+        "operation_id",
+    ],
+)
+@pytest.mark.parametrize("value", ["", "   "])
+def test_snapshot_rejects_empty_required_strings(field_name, value):
+    snapshot = create_valid_snapshot()
+    values = {**snapshot.__dict__, field_name: value}
+
+    with pytest.raises(ValueError):
+        WorkflowCoordinationSnapshot(**values)
+
+
+def test_snapshot_rejects_invalid_status():
+    snapshot = create_valid_snapshot()
+    values = {**snapshot.__dict__, "status": "PENDING"}
+
+    with pytest.raises(TypeError):
+        WorkflowCoordinationSnapshot(**values)
+
+
+def test_snapshot_rejects_invalid_evaluation_outcome():
+    snapshot = create_valid_snapshot()
+    values = {**snapshot.__dict__, "evaluation_outcome": "WAITING"}
+
+    with pytest.raises(TypeError):
+        WorkflowCoordinationSnapshot(**values)
+
+
+def test_snapshot_rejects_invalid_error_type():
+    snapshot = create_valid_snapshot()
+    values = {**snapshot.__dict__, "error": "some error"}
+
+    with pytest.raises(TypeError):
+        WorkflowCoordinationSnapshot(**values)
+
+
+def test_snapshot_rejects_naive_created_at():
+    snapshot = create_valid_snapshot()
+    values = {
+        **snapshot.__dict__,
+        "created_at": datetime(2026, 12, 27, 12, 0),
+    }
+
+    with pytest.raises(ValueError):
+        WorkflowCoordinationSnapshot(**values)
+
+
+def test_snapshot_rejects_naive_updated_at():
+    snapshot = create_valid_snapshot()
+    values = {
+        **snapshot.__dict__,
+        "updated_at": datetime(2026, 12, 27, 12, 0),
+    }
+
+    with pytest.raises(ValueError):
+        WorkflowCoordinationSnapshot(**values)
+
+
+def test_snapshot_rejects_naive_completed_at():
+    snapshot = create_valid_snapshot()
+    values = {
+        **snapshot.__dict__,
+        "status": CoordinationStatus.COMPLETED,
+        "completed_at": datetime(2026, 12, 27, 12, 0),
+    }
+
+    with pytest.raises(ValueError):
+        WorkflowCoordinationSnapshot(**values)
+
+
+def test_snapshot_rejects_updated_at_before_created_at():
+    snapshot = create_valid_snapshot()
+    values = {
+        **snapshot.__dict__,
+        "created_at": datetime(2026, 12, 27, 13, 0, tzinfo=UTC),
+        "updated_at": datetime(2026, 12, 27, 12, 0, tzinfo=UTC),
+    }
+
+    with pytest.raises(ValueError):
+        WorkflowCoordinationSnapshot(**values)
+
+
+def test_snapshot_rejects_completed_at_for_non_completed_status():
+    snapshot = create_valid_snapshot()
+    values = {
+        **snapshot.__dict__,
+        "completed_at": datetime.now(UTC),
+    }
+
+    with pytest.raises(ValueError):
+        WorkflowCoordinationSnapshot(**values)
+
+
+@pytest.mark.parametrize("version", [0, -1])
+def test_snapshot_rejects_non_positive_version(version):
+    snapshot = create_valid_snapshot()
+    values = {**snapshot.__dict__, "version": version}
+
+    with pytest.raises(ValueError):
+        WorkflowCoordinationSnapshot(**values)
+
+
+@pytest.mark.parametrize("version", [True, 1.5, "1"])
+def test_snapshot_rejects_invalid_version_type(version):
+    snapshot = create_valid_snapshot()
+    values = {**snapshot.__dict__, "version": version}
+
+    with pytest.raises(TypeError):
+        WorkflowCoordinationSnapshot(**values)
+
+
+def test_snapshot_is_immutable():
+    snapshot = create_valid_snapshot()
+
+    with pytest.raises(FrozenInstanceError):
+        snapshot.status = CoordinationStatus.COMPLETED

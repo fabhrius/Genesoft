@@ -4,7 +4,7 @@
 **Document:** WorkflowCoordinator Architecture Design  
 **Version:** 0.3  
 **Date:** 2026-12-27  
-**Status:** Draft  
+**Status:** Approved  
 **Destination:** `docs/03-architecture/workflow-coordinator-design.md`
 
 ---

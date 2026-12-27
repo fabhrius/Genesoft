@@ -2,7 +2,7 @@
 
 **Project:** AI-Software-Development-Team  
 **Document:** WorkflowCoordinator Architecture Design  
-**Version:** 0.2  
+**Version:** 0.3  
 **Date:** 2026-12-27  
 **Status:** Approved  
 **Destination:** `docs/03-architecture/workflow-coordinator-design.md`
@@ -52,7 +52,7 @@ WorkflowCoordinator is responsible for:
 4. Evaluating workflow prerequisites and dependencies using authoritative service information.
 5. Identifying tasks that may be eligible for activation.
 6. Identifying waiting conditions, including mandatory human approvals.
-7. Identifying conditions that may require a return to previous phases or steps.
+7. Identifying conditions that require artifact revision, task rework, or revalidation within the current lifecycle phase.
 8. Reacting to relevant task, project, approval, and execution outcomes.
 9. Producing explicit and traceable workflow action proposals.
 10. Recording the actual outcomes of actions dispatched by the Orchestrator.
@@ -102,11 +102,13 @@ The Orchestrator:
 
 - Receives user and internal requests.
 - Validates request admissibility and authorization.
-- Invokes WorkflowCoordinator.
+- Coordinates authorized read-only queries through QueryDispatcher.
+- Obtains authoritative information required for workflow evaluation through the controlled query path.
+- Invokes WorkflowCoordinator with the information required for evaluation.
 - Evaluates the actions proposed by WorkflowCoordinator.
-- Independently validates and authorizes each individual action.
-- Dispatches authorized actions through the appropriate application or infrastructure component.
-- Creates a fresh TrustedExecutionContext for each authorized operation that requires one.
+- Independently validates authorization and operational admissibility for each individual action.
+- Dispatches authorized commands through CommandDispatcher to the appropriate application or infrastructure component.
+- Creates a fresh TrustedExecutionContext for each authorized and operationally admissible operation that requires one, after the applicable authorization and admission checks have succeeded.
 - Receives authoritative operation outcomes.
 - Provides those outcomes to WorkflowCoordinator for recording and subsequent reevaluation.
 - Coordinates agent invocations through AgentManager.
@@ -281,8 +283,8 @@ Evaluates the current workflow situation and determines which logical actions ma
 
 Responsibilities include:
 
-- Retrieving authoritative project information through the appropriate application-service query interfaces.
-- Retrieving relevant task information.
+- Evaluating authoritative project information supplied through the Orchestrator-controlled query path.
+- Evaluating relevant task information.
 - Identifying completed and pending prerequisites.
 - Checking phase-specific progression conditions.
 - Identifying pending approvals.
@@ -290,11 +292,27 @@ Responsibilities include:
 - Determining whether workflow progression is possible.
 - Producing a structured workflow evaluation result.
 
-WorkflowEvaluator does not apply state transitions, authorize operations, or execute actions.
+WorkflowEvaluator does not apply state transitions, authorize operations, execute actions, or access application services directly.
 
-Its evaluation must be based on authoritative information obtained through the appropriate application-service interfaces and established orchestration boundaries.
+#### Authoritative Query Boundary
 
-When required information is missing, inconsistent, or unavailable, the evaluation must report the condition rather than assume that the prerequisite is satisfied.
+WorkflowCoordinator must not bypass the Orchestrator to retrieve information directly from application services.
+
+The Orchestrator is responsible for obtaining the information required for workflow evaluation through QueryDispatcher and its authorized query handlers.
+
+The resulting authoritative information is supplied to WorkflowCoordinator as evaluation input.
+
+Queries that require authorization or a TrustedExecutionContext must follow the corresponding Orchestrator authorization and operational-admissibility checks before dispatch.
+
+Read-only operations are not automatically exempt from authorization or trusted-context requirements.
+
+In particular, WorkflowService.evaluate_transition is a non-mutating operation that explicitly requires TrustedExecutionContext. It must therefore be invoked through the authorized Orchestrator query path, with a fresh context created after the required checks.
+
+WorkflowCoordinator must not invoke WorkflowService.evaluate_transition directly.
+
+WorkflowEvaluator must base its decisions exclusively on the authoritative information supplied to it.
+
+When required information is missing, inconsistent, stale, or unavailable, the evaluation must report the condition rather than assume that a prerequisite is satisfied.
 
 ### 5.2 WorkflowPlanner
 
@@ -306,7 +324,7 @@ Responsibilities include:
 - Identifying tasks that may be activated.
 - Determining whether a new agent contribution is required.
 - Identifying approval dependencies.
-- Proposing returns to previous steps.
+- Proposing artifact revisions, task rework, and revalidation within the current lifecycle phase.
 - Identifying conditions requiring user intervention.
 - Producing an explicit and traceable workflow action plan.
 
@@ -527,7 +545,7 @@ Examples include:
 - Requesting an architectural review.
 - Requesting a human approval.
 - Coordinating validation after implementation.
-- Returning work to an earlier phase after a rejection or defect.
+- Requesting artifact revision, task rework, or revalidation within the current lifecycle phase after a rejection or defect.
 - Requesting user intervention.
 
 Workflow actions must identify:
@@ -571,23 +589,24 @@ A proposal that has not been dispatched must not be recorded as a completed acti
 A typical workflow evaluation and action cycle follows these steps:
 
 1. The Orchestrator receives a coordination trigger.
-2. The Orchestrator invokes WorkflowCoordinator.
-3. WorkflowCoordinator evaluates the current workflow situation.
-4. WorkflowCoordinator obtains or receives the authoritative information required for evaluation through the appropriate application-service interfaces.
-5. WorkflowCoordinator verifies that the information is sufficiently consistent for evaluation.
-6. WorkflowEvaluator evaluates current workflow conditions.
-7. WorkflowPlanner identifies eligible next actions.
-8. WorkflowCoordinator persists the evaluation result and proposed actions.
-9. WorkflowCoordinator returns its evaluation and action proposals to the Orchestrator.
-10. The Orchestrator independently evaluates each proposed action.
-11. The Orchestrator validates admissibility and authorization for each action.
-12. The Orchestrator dispatches authorized actions to the responsible components.
-13. The responsible components validate and execute their own business operations.
-14. The Orchestrator receives the authoritative operation outcomes.
-15. The Orchestrator invokes the appropriate WorkflowCoordinator result-recording operation.
-16. WorkflowCoordinator records the actual outcomes.
-17. WorkflowCoordinator reevaluates the workflow when the recorded outcomes or other relevant information require it.
-18. WorkflowCoordinator returns any new proposals or coordination result to the Orchestrator.
+2. The Orchestrator determines the authoritative information required for workflow evaluation.
+3. The Orchestrator obtains that information through QueryDispatcher and the applicable authorized query handlers.
+4. Queries requiring authorization or TrustedExecutionContext complete the applicable authorization and operational-admissibility checks before dispatch.
+5. The Orchestrator invokes WorkflowCoordinator with the authoritative evaluation input.
+6. WorkflowCoordinator verifies that the supplied information is sufficiently consistent for evaluation.
+7. WorkflowEvaluator evaluates current workflow conditions.
+8. WorkflowPlanner identifies eligible next actions.
+9. WorkflowCoordinator persists the evaluation result and proposed actions.
+10. WorkflowCoordinator returns its evaluation and action proposals to the Orchestrator.
+11. The Orchestrator independently evaluates each proposed action.
+12. The Orchestrator validates authorization and operational admissibility for each action.
+13. The Orchestrator dispatches accepted commands through CommandDispatcher to the responsible components.
+14. The responsible components validate and execute their own business operations.
+15. The Orchestrator receives the authoritative operation outcomes.
+16. The Orchestrator invokes the appropriate WorkflowCoordinator result-recording operation.
+17. WorkflowCoordinator records the actual outcomes.
+18. WorkflowCoordinator reevaluates the workflow when the recorded outcomes or other relevant information require it.
+19. WorkflowCoordinator returns any new proposals or coordination result to the Orchestrator.
 
 An evaluation does not necessarily result in a new action.
 
@@ -685,33 +704,41 @@ A previous approval must not be reused for a different artifact version.
 
 WorkflowCoordinator must not infer approval from user messages, agent recommendations, or the absence of a rejection.
 
-### 7.6 Returns to Previous Phases
+### 7.6 Rework Within the Current Lifecycle Phase
 
-The workflow may need to return to an earlier phase because of:
+WorkflowCoordinator must support rework when an artifact is rejected, changes are requested, or defects are discovered during review or validation.
 
-- Rejected artifacts.
-- Requested changes.
-- Defects discovered during review or validation.
-- Inconsistent requirements.
-- Architectural changes.
-- Other explicitly recognized workflow conditions.
+Rework does not imply a backward project lifecycle phase transition.
 
-WorkflowCoordinator evaluates the impact and proposes the required return through WorkflowService and the relevant application services.
+The project lifecycle phase remains unchanged while the affected work is corrected, revised, and revalidated.
 
-The Orchestrator independently validates and dispatches each authorized operation.
+Examples include:
 
-The return must preserve:
+- Revising rejected requirements while the project remains in the REQUIREMENTS phase.
+- Correcting architectural artifacts while the project remains in the ARCHITECTURE phase.
+- Revising implementation work while the project remains in the IMPLEMENTATION phase.
+- Correcting defects and repeating validation while the project remains in the VALIDATION phase.
+
+WorkflowCoordinator evaluates the impact of the rejection or defect and proposes the required task, agent, artifact, or approval-related actions.
+
+The Orchestrator independently validates authorization and operational admissibility before dispatching each proposed operation.
+
+WorkflowService remains the sole authority for project lifecycle phase transitions.
+
+Lifecycle phase transitions must follow the approved sequential progression rules. Ordinary backward phase transitions are prohibited.
+
+Rework must preserve:
 
 - Previous phase history.
-- Related task history.
+- Related task and execution history.
 - Approval history.
 - Artifact versions.
-- The reason for the return.
+- The reason for the rework.
 - The causal relationship with the event or decision that triggered it.
 
-A return to a previous phase does not erase previously completed work or historical approvals.
+Approvals remain associated with the exact artifact versions originally approved. A revised artifact version must satisfy the applicable approval requirements independently.
 
-Approvals remain associated with the exact versions originally approved.
+WorkflowCoordinator must never represent rework as a backward lifecycle transition.
 
 ## 8. Event Processing and Idempotency
 
@@ -912,13 +939,19 @@ It must not:
 
 Every proposed action that can affect project state or initiate work must be evaluated independently by the Orchestrator.
 
-The Orchestrator is responsible for validating admissibility and authorization before dispatching an operation.
+The Orchestrator is responsible for validating both authorization and operational admissibility before dispatching an operation.
 
-For each authorized downstream operation that requires a TrustedExecutionContext, the Orchestrator creates a fresh context bound to that operation and its project scope.
+Operational admissibility includes applicable platform lifecycle restrictions, Emergency Stop conditions, and other relevant safety controls.
+
+For each operation that requires a TrustedExecutionContext, the trusted Orchestrator execution boundary creates a fresh context only after the required authorization and operational-admissibility checks have succeeded.
+
+The context must be bound to the specific authorized operation and its project scope.
 
 A context created for one operation must not be reused for another operation.
 
-WorkflowCoordinator does not create, modify, or propagate its own trusted authorization context.
+WorkflowCoordinator does not create, modify, or propagate trusted authorization contexts.
+
+Read-only queries must also follow the Orchestrator-controlled query path. Their read-only nature does not automatically exempt them from authorization or trusted-context requirements.
 
 The approved TrustedExecutionContext contract remains the responsibility of the trusted orchestration boundary and the receiving application services.
 
@@ -964,7 +997,7 @@ The initial implementation of WorkflowCoordinator should support:
 4. Evaluation of task dependencies through authoritative service information.
 5. Coordination proposals for agent work through the Orchestrator and AgentManager.
 6. Coordination of human approval waiting and continuation.
-7. Coordination proposals for returns to previous phases.
+7. Coordination proposals for artifact revision, task rework, and revalidation within the current lifecycle phase.
 8. Reaction to relevant project, task, approval, and execution events through the established orchestration path.
 9. Idempotent event processing.
 10. Persistent coordination records.
@@ -1012,8 +1045,8 @@ The following decisions define the initial architectural baseline:
 12. WorkflowCoordinator does not directly invoke agents, tools, application operations, or infrastructure.
 13. The Orchestrator independently evaluates and dispatches each proposed action.
 14. A workflow action plan is a proposal, not an authorization or execution instruction.
-15. The Orchestrator creates a fresh TrustedExecutionContext for each authorized operation that requires one.
-16. WorkflowCoordinator does not create or reuse TrustedExecutionContext instances.
+15. The Orchestrator creates a fresh TrustedExecutionContext only after authorization and operational-admissibility checks have succeeded, for each operation that requires one.
+16. WorkflowCoordinator does not create, modify, or reuse TrustedExecutionContext instances.
 17. Agent proposals do not modify authoritative workflow state.
 18. Workflow progression is based on verified conditions and persisted outcomes.
 19. WorkflowCoordinator records actual outcomes and does not presume successful execution.
@@ -1021,6 +1054,10 @@ The following decisions define the initial architectural baseline:
 21. Uncertain outcomes must not be treated as successful or blindly retried.
 22. Coordination records must not duplicate authoritative domain state.
 23. Mandatory human approvals and Emergency Stop restrictions cannot be bypassed.
+24. WorkflowCoordinator receives authoritative query information through the Orchestrator-controlled QueryDispatcher path and does not access application services directly.
+25. The Orchestrator independently authorizes and dispatches every proposed state-changing operation through CommandDispatcher.
+26. Read-only operations may still require authorization and TrustedExecutionContext, according to their respective contracts.
+27. Project lifecycle phase transitions follow the approved sequential progression rules. Rework and revalidation take place within the current phase; ordinary backward phase transitions are prohibited.
 
 ## 16. Dependencies and Future Specifications
 
@@ -1059,5 +1096,7 @@ The following details are intentionally left for the interface and implementatio
 - Retry and backoff configuration for event processing.
 - Exact recovery inspection and reconciliation operations.
 - Concrete mapping between workflow actions and application-service operations.
+- Exact evaluation input contracts supplied by the Orchestrator after resolving the required queries through QueryDispatcher.
+- Exact mapping between WorkflowCoordinator evaluation requirements and Orchestrator-controlled query operations.
 
 These details must be resolved without changing the architectural ownership and interaction boundaries established in this document.

@@ -4,7 +4,7 @@
 **Document:** `orchestrator-design.md`  
 **Version:** 0.3  
 **Date:** 2026-12-21  
-**Status:** Draft  
+**Status:** Approved  
 **Destination:** `docs/03-architecture/orchestrator-design.md`
 
 ---

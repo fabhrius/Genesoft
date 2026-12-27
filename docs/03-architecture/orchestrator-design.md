@@ -2,7 +2,7 @@
 
 **Project:** AI-Software-Development-Team  
 **Document:** `orchestrator-design.md`  
-**Version:** 0.2  
+**Version:** 0.3  
 **Date:** 2026-12-21  
 **Status:** Approved  
 **Destination:** `docs/03-architecture/orchestrator-design.md`
@@ -146,28 +146,37 @@ Operational diagnostics and lifecycle information must also respect their corres
 `WorkflowCoordinator` coordinates the development workflow, including:
 
 - Determining which workflow step is eligible to proceed.
-- Checking workflow dependencies and prerequisites.
-- Coordinating progression, waiting, returns to earlier phases, and recovery.
-- Coordinating the creation or activation of work through the appropriate services.
+- Checking workflow dependencies and prerequisites using authoritative information supplied through the Orchestrator-controlled query path.
+- Coordinating progression and waiting conditions.
+- Coordinating artifact revision, task rework, and revalidation within the current lifecycle phase.
+- Coordinating the creation or activation of work through proposed actions.
 - Reacting to persisted outcomes and relevant events.
 - Coordinating re-entry of retried tasks into the workflow.
+- Recording authoritative operation outcomes and coordinating subsequent evaluation.
 
-It does not own project or task business rules and does not directly modify their entities.
+WorkflowCoordinator does not own project or task business rules and does not directly modify their entities.
 
 The relevant application services remain authoritative:
 
-- `ProjectService` validates and records project phase and operational-status transitions.
+- `ProjectService` owns project identity, descriptive information, configuration, and project administration.
+- `WorkflowService` exclusively owns project lifecycle phase, operational status, lifecycle transition validation, and lifecycle history.
 - `TaskService` validates and records task creation, assignment, priority, status, dependencies, cancellation, and retry registration.
 - `ApprovalService` manages approval requests and decisions.
 
-WorkflowCoordinator determines when a transition or action is appropriate; the responsible service validates and records it.
+WorkflowCoordinator evaluates workflow conditions and proposes logical actions. The Orchestrator independently validates authorization and operational admissibility and dispatches accepted operations through the appropriate CommandDispatcher handler.
+
+The Orchestrator obtains authoritative read-only information through QueryDispatcher. WorkflowCoordinator must not bypass this path by accessing application services directly.
+
+Read-only operations that require authorization or TrustedExecutionContext must follow the corresponding Orchestrator checks before dispatch.
+
+WorkflowCoordinator must not implement lifecycle transition rules or maintain an independent representation of authoritative project lifecycle state.
 
 `WorkflowCoordinator` is distinct from `ExecutionController`:
 
 - WorkflowCoordinator manages the development process and its logical progression.
 - ExecutionController manages technical execution, resources, timeouts, cancellation, and execution environments.
 
-WorkflowCoordinator does not bypass Orchestrator authorization when requesting an operation that requires authorization.
+WorkflowCoordinator does not authorize or dispatch operations independently and does not bypass Orchestrator authorization or operational-admissibility checks.
 
 ### 4.5 AuthorizationService
 

@@ -1,12 +1,14 @@
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from ai_software_development_team.domain.shared.errors import PlatformError
 
 from .enums import (
     CoordinationStatus,
+    WorkflowConditionType,
     WorkflowEvaluationOutcome,
+    WorkflowEvaluationSourceStatus,
     WorkflowTriggerType,
 )
 
@@ -140,3 +142,174 @@ class WorkflowCoordinationSnapshot:
 
         if value.tzinfo is None or value.utcoffset() is None:
             raise ValueError(f"{field_name} must be timezone-aware.")
+
+
+@dataclass(frozen=True)
+class WorkflowEvaluationSourceObservation:
+    source: str
+    status: WorkflowEvaluationSourceStatus
+    observed_at: datetime
+    source_revision: str | None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.source, str):
+            raise TypeError("source must be a string.")
+
+        if not self.source.strip():
+            raise ValueError("source must not be empty.")
+
+        if not isinstance(self.status, WorkflowEvaluationSourceStatus):
+            raise TypeError(
+                "status must be a WorkflowEvaluationSourceStatus."
+            )
+
+        if not isinstance(self.observed_at, datetime):
+            raise TypeError("observed_at must be a datetime.")
+
+        if (
+            self.observed_at.tzinfo is None
+            or self.observed_at.utcoffset() != timedelta(0)
+        ):
+            raise ValueError("observed_at must be timezone-aware UTC.")
+
+        if self.source_revision is not None:
+            if not isinstance(self.source_revision, str):
+                raise TypeError(
+                    "source_revision must be a string or None."
+                )
+
+            if not self.source_revision.strip():
+                raise ValueError(
+                    "source_revision must not be empty."
+                )
+
+
+@dataclass(frozen=True)
+class WorkflowCondition:
+    condition_type: WorkflowConditionType
+    description: str
+    source_reference: str | None
+    blocking: bool
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.condition_type, WorkflowConditionType):
+            raise TypeError(
+                "condition_type must be a WorkflowConditionType."
+            )
+
+        if not isinstance(self.description, str):
+            raise TypeError("description must be a string.")
+
+        if not self.description.strip():
+            raise ValueError("description must not be empty.")
+
+        if self.source_reference is not None:
+            if not isinstance(self.source_reference, str):
+                raise TypeError(
+                    "source_reference must be a string or None."
+                )
+
+            if not self.source_reference.strip():
+                raise ValueError(
+                    "source_reference must not be empty."
+                )
+
+        if not isinstance(self.blocking, bool):
+            raise TypeError("blocking must be a boolean.")
+
+
+@dataclass(frozen=True)
+class WorkflowEvaluation:
+    evaluation_id: str
+    project_id: str
+    input_id: str
+    outcome: WorkflowEvaluationOutcome
+    conditions: tuple[WorkflowCondition, ...]
+    eligible_task_ids: tuple[str, ...]
+    required_approvals: tuple[str, ...]
+    evaluated_at: datetime
+    evaluation_version: str
+
+    def __post_init__(self) -> None:
+        self._validate_non_empty_string("evaluation_id", self.evaluation_id)
+        self._validate_non_empty_string("project_id", self.project_id)
+        self._validate_non_empty_string("input_id", self.input_id)
+        self._validate_non_empty_string(
+            "evaluation_version",
+            self.evaluation_version,
+        )
+
+        if not isinstance(self.outcome, WorkflowEvaluationOutcome):
+            raise TypeError(
+                "outcome must be a WorkflowEvaluationOutcome."
+            )
+
+        if not isinstance(self.conditions, tuple):
+            raise TypeError("conditions must be a tuple.")
+
+        if not all(
+            isinstance(condition, WorkflowCondition)
+            for condition in self.conditions
+        ):
+            raise TypeError(
+                "Every condition must be a WorkflowCondition."
+            )
+
+        self._validate_identifier_tuple(
+            "eligible_task_ids",
+            self.eligible_task_ids,
+        )
+        self._validate_identifier_tuple(
+            "required_approvals",
+            self.required_approvals,
+        )
+
+        self._validate_utc_datetime("evaluated_at", self.evaluated_at)
+
+    @staticmethod
+    def _validate_non_empty_string(
+        field_name: str,
+        value: object,
+    ) -> None:
+        if not isinstance(value, str):
+            raise TypeError(f"{field_name} must be a string.")
+
+        if not value.strip():
+            raise ValueError(f"{field_name} must not be empty.")
+
+    @staticmethod
+    def _validate_identifier_tuple(
+        field_name: str,
+        value: object,
+    ) -> None:
+        if not isinstance(value, tuple):
+            raise TypeError(f"{field_name} must be a tuple.")
+
+        for identifier in value:
+            if not isinstance(identifier, str):
+                raise TypeError(
+                    f"Every item in {field_name} must be a string."
+                )
+
+            if not identifier.strip():
+                raise ValueError(
+                    f"Items in {field_name} must not be empty."
+                )
+
+        if len(value) != len(set(value)):
+            raise ValueError(
+                f"{field_name} must not contain duplicates."
+            )
+
+    @staticmethod
+    def _validate_utc_datetime(
+        field_name: str,
+        value: object,
+    ) -> None:
+        if not isinstance(value, datetime):
+            raise TypeError(f"{field_name} must be a datetime.")
+
+        if value.tzinfo is None or value.utcoffset() != timedelta(0):
+            raise ValueError(f"{field_name} must be timezone-aware UTC.")
+
+

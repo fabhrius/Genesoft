@@ -1,16 +1,21 @@
 
 from dataclasses import FrozenInstanceError
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
 from ai_software_development_team.application.workflow_coordinator.contracts import (
+    WorkflowCondition,
     WorkflowCoordinationRequest,
     WorkflowCoordinationSnapshot,
+    WorkflowEvaluation,
+    WorkflowEvaluationSourceObservation,
 )
 from ai_software_development_team.application.workflow_coordinator.enums import (
     CoordinationStatus,
-    # WorkflowEvaluationOutcome,
+    WorkflowConditionType,
+    WorkflowEvaluationOutcome,
+    WorkflowEvaluationSourceStatus,
     WorkflowTriggerType,
 )
 from ai_software_development_team.domain.shared.errors import (
@@ -315,3 +320,260 @@ def test_snapshot_is_immutable():
 
     with pytest.raises(FrozenInstanceError):
         snapshot.status = CoordinationStatus.COMPLETED
+
+
+def create_valid_source_observation():
+    return WorkflowEvaluationSourceObservation(
+        source="TaskService",
+        status=WorkflowEvaluationSourceStatus.AVAILABLE,
+        observed_at=datetime.now(UTC),
+        source_revision="revision-001",
+    )
+
+
+def test_source_observation_can_be_created():
+    observation = create_valid_source_observation()
+
+    assert observation.source == "TaskService"
+    assert observation.status is WorkflowEvaluationSourceStatus.AVAILABLE
+    assert observation.source_revision == "revision-001"
+
+
+@pytest.mark.parametrize("value", ["", "   "])
+def test_source_observation_rejects_empty_source(value):
+    observation = create_valid_source_observation()
+
+    with pytest.raises(ValueError):
+        WorkflowEvaluationSourceObservation(
+            **{**observation.__dict__, "source": value}
+        )
+
+
+def test_source_observation_rejects_invalid_source_type():
+    observation = create_valid_source_observation()
+
+    with pytest.raises(TypeError):
+        WorkflowEvaluationSourceObservation(
+            **{**observation.__dict__, "source": 123}
+        )
+
+
+def test_source_observation_rejects_invalid_status():
+    observation = create_valid_source_observation()
+
+    with pytest.raises(TypeError):
+        WorkflowEvaluationSourceObservation(
+            **{**observation.__dict__, "status": "AVAILABLE"}
+        )
+
+
+def test_source_observation_rejects_naive_datetime():
+    observation = create_valid_source_observation()
+
+    with pytest.raises(ValueError):
+        WorkflowEvaluationSourceObservation(
+            **{
+                **observation.__dict__,
+                "observed_at": datetime(2026, 12, 27, 12, 0),
+            }
+        )
+
+
+def test_source_observation_rejects_non_utc_datetime():
+    observation = create_valid_source_observation()
+
+    non_utc = datetime(
+        2026, 12, 27, 12, 0,
+        tzinfo=timezone(timedelta(hours=2)),
+    )
+
+    with pytest.raises(ValueError):
+        WorkflowEvaluationSourceObservation(
+            **{**observation.__dict__, "observed_at": non_utc}
+        )
+
+
+def test_source_observation_rejects_empty_source_revision():
+    observation = create_valid_source_observation()
+
+    with pytest.raises(ValueError):
+        WorkflowEvaluationSourceObservation(
+            **{**observation.__dict__, "source_revision": " "}
+        )
+
+
+def test_source_observation_accepts_missing_source_revision():
+    observation = create_valid_source_observation()
+
+    result = WorkflowEvaluationSourceObservation(
+        **{**observation.__dict__, "source_revision": None}
+    )
+
+    assert result.source_revision is None
+
+
+def test_source_observation_is_immutable():
+    observation = create_valid_source_observation()
+
+    with pytest.raises(FrozenInstanceError):
+        observation.source = "AnotherService"
+
+
+def create_valid_workflow_condition():
+    return WorkflowCondition(
+        condition_type=WorkflowConditionType.APPROVAL_PENDING,
+        description="An approval is pending.",
+        source_reference="approval-001",
+        blocking=True,
+    )
+
+
+def create_valid_workflow_evaluation():
+    return WorkflowEvaluation(
+        evaluation_id="evaluation-001",
+        project_id="project-001",
+        input_id="input-001",
+        outcome=WorkflowEvaluationOutcome.WAITING,
+        conditions=(create_valid_workflow_condition(),),
+        eligible_task_ids=("task-001", "task-002"),
+        required_approvals=("approval-001",),
+        evaluated_at=datetime.now(UTC),
+        evaluation_version="0.1",
+    )
+
+
+def test_workflow_condition_can_be_created():
+    condition = create_valid_workflow_condition()
+
+    assert condition.condition_type is WorkflowConditionType.APPROVAL_PENDING
+    assert condition.blocking is True
+
+
+@pytest.mark.parametrize(
+    "field_name",
+    ["description", "source_reference"],
+)
+def test_workflow_condition_rejects_empty_strings(field_name):
+    condition = create_valid_workflow_condition()
+
+    with pytest.raises(ValueError):
+        WorkflowCondition(
+            **{**condition.__dict__, field_name: " "}
+        )
+
+
+def test_workflow_condition_rejects_invalid_condition_type():
+    condition = create_valid_workflow_condition()
+
+    with pytest.raises(TypeError):
+        WorkflowCondition(
+            **{**condition.__dict__, "condition_type": "APPROVAL_PENDING"}
+        )
+
+
+def test_workflow_condition_rejects_invalid_blocking_type():
+    condition = create_valid_workflow_condition()
+
+    with pytest.raises(TypeError):
+        WorkflowCondition(
+            **{**condition.__dict__, "blocking": 1}
+        )
+
+
+def test_workflow_condition_is_immutable():
+    condition = create_valid_workflow_condition()
+
+    with pytest.raises(FrozenInstanceError):
+        condition.blocking = False
+
+
+def test_workflow_evaluation_can_be_created():
+    evaluation = create_valid_workflow_evaluation()
+
+    assert evaluation.evaluation_id == "evaluation-001"
+    assert evaluation.outcome is WorkflowEvaluationOutcome.WAITING
+    assert len(evaluation.conditions) == 1
+    assert evaluation.eligible_task_ids == ("task-001", "task-002")
+
+
+@pytest.mark.parametrize(
+    "field_name",
+    [
+        "evaluation_id",
+        "project_id",
+        "input_id",
+        "evaluation_version",
+    ],
+)
+def test_workflow_evaluation_rejects_empty_required_strings(field_name):
+    evaluation = create_valid_workflow_evaluation()
+
+    with pytest.raises(ValueError):
+        WorkflowEvaluation(
+            **{**evaluation.__dict__, field_name: " "}
+        )
+
+
+def test_workflow_evaluation_rejects_invalid_outcome():
+    evaluation = create_valid_workflow_evaluation()
+
+    with pytest.raises(TypeError):
+        WorkflowEvaluation(
+            **{**evaluation.__dict__, "outcome": "WAITING"}
+        )
+
+
+def test_workflow_evaluation_rejects_invalid_condition():
+    evaluation = create_valid_workflow_evaluation()
+
+    with pytest.raises(TypeError):
+        WorkflowEvaluation(
+            **{**evaluation.__dict__, "conditions": ("invalid",)}
+        )
+
+
+@pytest.mark.parametrize(
+    "field_name",
+    ["eligible_task_ids", "required_approvals"],
+)
+def test_workflow_evaluation_rejects_mutable_collections(field_name):
+    evaluation = create_valid_workflow_evaluation()
+
+    with pytest.raises(TypeError):
+        WorkflowEvaluation(
+            **{**evaluation.__dict__, field_name: ["item-001"]}
+        )
+
+
+@pytest.mark.parametrize(
+    "field_name",
+    ["eligible_task_ids", "required_approvals"],
+)
+def test_workflow_evaluation_rejects_duplicate_identifiers(field_name):
+    evaluation = create_valid_workflow_evaluation()
+
+    with pytest.raises(ValueError):
+        WorkflowEvaluation(
+            **{**evaluation.__dict__, field_name: ("item-001", "item-001")}
+        )
+
+
+def test_workflow_evaluation_rejects_naive_datetime():
+    evaluation = create_valid_workflow_evaluation()
+
+    with pytest.raises(ValueError):
+        WorkflowEvaluation(
+            **{
+                **evaluation.__dict__,
+                "evaluated_at": datetime(2026, 12, 27, 12, 0),
+            }
+        )
+
+
+def test_workflow_evaluation_is_immutable():
+    evaluation = create_valid_workflow_evaluation()
+
+    with pytest.raises(FrozenInstanceError):
+        evaluation.outcome = WorkflowEvaluationOutcome.BLOCKED
+
+

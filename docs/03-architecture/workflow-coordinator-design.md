@@ -2,8 +2,8 @@
 
 **Project:** AI-Software-Development-Team  
 **Document:** WorkflowCoordinator Architecture Design  
-**Version:** 0.1  
-**Date:** 2026-12-20  
+**Version:** 0.2  
+**Date:** 2026-12-27  
 **Status:** Approved  
 **Destination:** `docs/03-architecture/workflow-coordinator-design.md`
 
@@ -13,13 +13,15 @@
 
 This document defines the architecture and responsibilities of the `WorkflowCoordinator` component.
 
-WorkflowCoordinator coordinates the logical progression of a software development project. It determines which workflow steps are eligible to proceed, coordinates the activation of work, reacts to relevant outcomes and events, and manages workflow continuation, waiting, returns, and recovery.
+WorkflowCoordinator coordinates the logical progression of a software development project. It evaluates workflow conditions, determines which workflow steps are eligible to proceed, proposes actions to advance the workflow, records the actual outcomes of those actions, and reevaluates the workflow as new information becomes available.
 
 Its purpose is to ensure that project work progresses in a controlled, consistent, traceable, and recoverable manner.
 
 WorkflowCoordinator is an application-level coordination component within the Orchestrator architecture.
 
-It does not replace the Orchestrator or the application services responsible for project, task, approval, and workflow business rules.
+WorkflowCoordinator proposes and records logical workflow actions. It does not authorize or dispatch those actions. The Orchestrator is responsible for independently validating, authorizing, and dispatching each individual action through the appropriate platform component.
+
+WorkflowCoordinator does not replace the Orchestrator or the application services responsible for project, task, approval, and workflow business rules.
 
 ## 2. Architectural Principles
 
@@ -29,12 +31,14 @@ WorkflowCoordinator follows these principles:
 2. **Centralized authority:** Workflow coordination takes place under the authority of the Orchestrator.
 3. **Business-rule ownership:** Application services remain authoritative for their respective domain rules and state changes.
 4. **Explicit progression:** Workflow advancement is based on verifiable conditions and persisted outcomes, not assumptions made by an agent.
-5. **Event-driven reaction:** Relevant persisted events may trigger workflow reevaluation and continuation.
-6. **Recoverability:** Workflow coordination must tolerate interruptions and resume from persisted information.
-7. **Idempotency:** Reprocessing the same event or coordination request must not create duplicate logical effects.
-8. **Traceability:** Workflow decisions and actions must preserve their causal and operational relationships.
-9. **Human approval:** Mandatory human approvals cannot be bypassed by workflow logic or agent proposals.
-10. **Separation of concerns:** WorkflowCoordinator coordinates services; it does not absorb their business rules.
+5. **Action proposal:** WorkflowCoordinator proposes logical actions; the Orchestrator independently validates and dispatches each action.
+6. **Outcome-based coordination:** WorkflowCoordinator records actual operation outcomes and never presumes that a proposed action succeeded.
+7. **Event-driven reaction:** Relevant persisted events may trigger workflow reevaluation through the established orchestration path.
+8. **Recoverability:** Workflow coordination must tolerate interruptions and resume from persisted information.
+9. **Idempotency:** Reprocessing the same event or coordination request must not create duplicate logical effects.
+10. **Traceability:** Workflow decisions and actions must preserve their causal and operational relationships.
+11. **Human approval:** Mandatory human approvals cannot be bypassed by workflow logic or agent proposals.
+12. **Separation of concerns:** WorkflowCoordinator coordinates workflow progression; it does not absorb business rules, authorization, or operation dispatch.
 
 ## 3. Scope and Responsibilities
 
@@ -44,18 +48,19 @@ WorkflowCoordinator is responsible for:
 
 1. Evaluating the current logical state of a development workflow.
 2. Determining which workflow steps are eligible to proceed.
-3. Coordinating the progression between project lifecycle phases.
-4. Coordinating task activation through the appropriate application services.
-5. Evaluating workflow prerequisites and dependencies using authoritative service information.
-6. Coordinating waiting conditions, including mandatory human approvals.
-7. Coordinating returns to previous phases or steps when required.
+3. Coordinating the logical progression between project lifecycle phases.
+4. Evaluating workflow prerequisites and dependencies using authoritative service information.
+5. Identifying tasks that may be eligible for activation.
+6. Identifying waiting conditions, including mandatory human approvals.
+7. Identifying conditions that may require a return to previous phases or steps.
 8. Reacting to relevant task, project, approval, and execution outcomes.
-9. Coordinating workflow continuation after successful or unsuccessful work.
-10. Coordinating the re-entry of eligible retried tasks into the workflow.
-11. Detecting workflow conditions that require user intervention.
-12. Persisting coordination progress and relevant decisions.
-13. Recovering incomplete workflow coordination after platform interruption.
-14. Reporting workflow outcomes and exceptional conditions to the Orchestrator.
+9. Producing explicit and traceable workflow action proposals.
+10. Recording the actual outcomes of actions dispatched by the Orchestrator.
+11. Reevaluating workflow conditions after relevant outcomes or events.
+12. Detecting workflow conditions that require user intervention.
+13. Persisting coordination progress and relevant decisions.
+14. Recovering incomplete workflow coordination after platform interruption.
+15. Reporting workflow evaluations, proposed actions, and coordination outcomes to the Orchestrator.
 
 ### 3.2 Explicit Exclusions
 
@@ -63,6 +68,8 @@ WorkflowCoordinator must not:
 
 - Act as an alternative Orchestrator.
 - Grant permissions or authorize operations independently.
+- Dispatch proposed actions.
+- Call the Orchestrator to request execution of its own proposals.
 - Implement project or task business rules.
 - Modify project or task entities directly.
 - Implement project phase or operational-status transition rules.
@@ -77,66 +84,85 @@ WorkflowCoordinator must not:
 - Implement independent task scheduling or execution queues.
 - Access databases or repositories directly.
 - Decide whether generated code is functionally correct.
+- Create or reuse TrustedExecutionContext instances for downstream operations.
+- Treat a proposed action as an authorized operation.
 - Invent missing workflow information or infer successful outcomes from incomplete evidence.
 
-The responsible application services and infrastructure components retain authority over their respective responsibilities.
+The Orchestrator retains authority over authorization and dispatch. The responsible application services and infrastructure components retain authority over their respective business and technical responsibilities.
 
 ## 4. Relationship with Other Components
 
 ### 4.1 Orchestrator
 
-The Orchestrator is the central coordination authority of the platform.
+The Orchestrator is the central coordination and authorization authority of the platform.
 
-It coordinates WorkflowCoordinator operations and ensures that workflow progression remains subject to authorization, platform policies, project state, approvals, and emergency-stop restrictions.
+It invokes WorkflowCoordinator to evaluate workflow conditions and obtain proposed actions.
 
 The Orchestrator:
 
 - Receives user and internal requests.
 - Validates request admissibility and authorization.
-- Coordinates WorkflowCoordinator.
+- Invokes WorkflowCoordinator.
+- Evaluates the actions proposed by WorkflowCoordinator.
+- Independently validates and authorizes each individual action.
+- Dispatches authorized actions through the appropriate application or infrastructure component.
+- Creates a fresh TrustedExecutionContext for each authorized operation that requires one.
+- Receives authoritative operation outcomes.
+- Provides those outcomes to WorkflowCoordinator for recording and subsequent reevaluation.
 - Coordinates agent invocations through AgentManager.
 - Evaluates agent proposals.
-- Coordinates application services.
 - Handles user intervention and platform-level decisions.
 
 WorkflowCoordinator does not expose an independent operational path that bypasses the Orchestrator.
 
-It may be invoked by the Orchestrator in response to user requests, internal operations, or relevant persisted events.
+The Orchestrator must evaluate every proposed action independently. Authorization of one action does not imply authorization of another action in the same workflow plan.
+
+A workflow action plan is a proposal, not an execution instruction or permission.
+
+WorkflowCoordinator never calls the Orchestrator to dispatch its own proposals. The interaction follows the direction established by the orchestration boundary: the Orchestrator invokes WorkflowCoordinator, and WorkflowCoordinator returns evaluations, proposals, and recorded outcomes.
 
 ### 4.2 WorkflowService
 
-WorkflowService owns the business rules and operations associated with the project workflow.
+WorkflowService is the sole authoritative owner of project lifecycle state and its associated business rules.
 
 Its responsibilities include:
 
+- Owning the authoritative project lifecycle phase.
+- Owning the authoritative project operational status.
 - Validating project phase transitions.
 - Validating project operational-status transitions.
-- Checking phase-specific business conditions.
+- Checking lifecycle-specific business conditions.
 - Applying permitted lifecycle transitions.
-- Maintaining workflow-related domain information.
+- Maintaining lifecycle transition history.
 - Enforcing lifecycle invariants.
 
-WorkflowCoordinator determines when a workflow transition or action should be considered.
+WorkflowCoordinator evaluates workflow conditions and proposes lifecycle operations when appropriate.
 
-WorkflowService validates whether the corresponding business operation is valid and applies it.
+The Orchestrator validates and dispatches each authorized lifecycle operation to WorkflowService.
 
-WorkflowCoordinator must not duplicate the rules implemented by WorkflowService.
+WorkflowService validates whether the requested business operation is valid and applies it.
+
+WorkflowCoordinator must not duplicate the rules implemented by WorkflowService or maintain an independent representation of authoritative lifecycle state.
 
 ### 4.3 ProjectService
 
-ProjectService owns project-related business operations.
+ProjectService owns project identity, information, configuration, and project administration operations.
 
 It is responsible for:
 
 - Project creation and retrieval.
-- Project information and configuration.
-- Project phase and operational-status information.
-- Applying authorized project operations.
+- Project identity and descriptive information.
+- Project configuration.
+- Applying authorized project administration operations.
 - Maintaining project-level consistency.
 
-WorkflowCoordinator consults ProjectService for authoritative project information and requests applicable project operations through its interface.
+ProjectService does not own or modify the authoritative project lifecycle phase or operational status. Those responsibilities belong exclusively to WorkflowService.
 
-It must not modify project data directly.
+WorkflowCoordinator may use authoritative project information through the appropriate application-service query interfaces.
+
+Any state-changing project operation must be proposed to the Orchestrator and dispatched through the appropriate authorized path.
+
+WorkflowCoordinator must not modify project data directly.
 
 ### 4.4 TaskService
 
@@ -153,7 +179,9 @@ It is responsible for:
 - Retry registration and validation.
 - Task-related business invariants.
 
-WorkflowCoordinator coordinates when tasks should become eligible for activation.
+WorkflowCoordinator evaluates when tasks should become eligible for activation and proposes the corresponding logical actions.
+
+The Orchestrator validates and dispatches authorized task operations to TaskService.
 
 TaskService validates and applies the corresponding task operations.
 
@@ -171,9 +199,11 @@ It is responsible for:
 - Maintaining approval history.
 - Validating approval-related business conditions.
 
-WorkflowCoordinator consults ApprovalService to determine whether an approval requirement has been satisfied.
+WorkflowCoordinator evaluates whether an approval requirement is relevant to workflow progression.
 
-When approval is pending, WorkflowCoordinator coordinates the appropriate waiting condition.
+When an approval request or another approval-related operation is required, WorkflowCoordinator proposes the corresponding action. The Orchestrator validates and dispatches it through the authorized path.
+
+WorkflowCoordinator may consult authoritative approval information through the appropriate query interfaces.
 
 It must not approve, reject, or modify approval decisions.
 
@@ -193,9 +223,11 @@ It is responsible for:
 - Validating agent results.
 - Managing agent invocation limits and lifecycle.
 
-WorkflowCoordinator determines when an agent's work is required and coordinates its invocation through the Orchestrator.
+WorkflowCoordinator determines when an agent's work is required and proposes the corresponding invocation action.
 
-It does not invoke agents directly.
+The Orchestrator validates and dispatches an authorized invocation through AgentManager.
+
+WorkflowCoordinator does not invoke agents directly.
 
 Agent results are inputs to workflow evaluation. They do not automatically change authoritative project or task states.
 
@@ -213,7 +245,9 @@ It is responsible for:
 - Cancellation.
 - Technical execution recovery.
 
-WorkflowCoordinator determines which logical work should proceed.
+WorkflowCoordinator determines which logical work should proceed and may propose actions that require technical execution.
+
+The Orchestrator validates and dispatches the corresponding authorized operations through the appropriate platform path.
 
 ExecutionController determines when and how an accepted technical execution can be performed.
 
@@ -225,7 +259,9 @@ Application services persist their state changes and corresponding events throug
 
 EventPublisher publishes pending persisted events.
 
-WorkflowCoordinator may consume relevant events to reevaluate workflow conditions and coordinate subsequent actions.
+Relevant events may trigger workflow reevaluation through the established event-consumption and Orchestrator path.
+
+WorkflowCoordinator may receive event-derived coordination triggers, but an event does not authorize an operation or dispatch a workflow action.
 
 EventPublisher does not decide workflow progression.
 
@@ -245,7 +281,7 @@ Evaluates the current workflow situation and determines which logical actions ma
 
 Responsibilities include:
 
-- Retrieving authoritative project information.
+- Retrieving authoritative project information through the appropriate application-service query interfaces.
 - Retrieving relevant task information.
 - Identifying completed and pending prerequisites.
 - Checking phase-specific progression conditions.
@@ -254,9 +290,9 @@ Responsibilities include:
 - Determining whether workflow progression is possible.
 - Producing a structured workflow evaluation result.
 
-WorkflowEvaluator does not apply state transitions or execute operations.
+WorkflowEvaluator does not apply state transitions, authorize operations, or execute actions.
 
-Its evaluation must be based on authoritative information obtained through the appropriate application-service interfaces.
+Its evaluation must be based on authoritative information obtained through the appropriate application-service interfaces and established orchestration boundaries.
 
 When required information is missing, inconsistent, or unavailable, the evaluation must report the condition rather than assume that the prerequisite is satisfied.
 
@@ -270,36 +306,36 @@ Responsibilities include:
 - Identifying tasks that may be activated.
 - Determining whether a new agent contribution is required.
 - Identifying approval dependencies.
-- Coordinating returns to previous steps.
+- Proposing returns to previous steps.
 - Identifying conditions requiring user intervention.
 - Producing an explicit and traceable workflow action plan.
 
 WorkflowPlanner does not execute its plan.
 
-It does not override task dependencies, approval requirements, project lifecycle rules, or platform policies.
+It does not authorize actions or override task dependencies, approval requirements, project lifecycle rules, or platform policies.
 
-The plan is a coordination proposal that must be validated before its actions are applied.
+The plan is a coordination proposal that must be independently validated by the Orchestrator before its actions are dispatched.
 
-The Director may provide strategic analysis or propose changes to the development plan, but WorkflowPlanner remains responsible for translating accepted workflow conditions into controlled coordination actions.
+The Director may provide strategic analysis or propose changes to the development plan, but WorkflowPlanner remains responsible for translating accepted workflow conditions into controlled coordination proposals.
 
-### 5.3 WorkflowActionCoordinator
+### 5.3 WorkflowActionResultRecorder
 
-Coordinates the execution of approved logical workflow actions through the responsible platform components.
+Records the actual outcomes of workflow actions dispatched by the Orchestrator.
 
 Responsibilities include:
 
-- Requesting task creation or activation through TaskService.
-- Requesting project lifecycle transitions through WorkflowService.
-- Coordinating approval-related actions through ApprovalService.
-- Requesting agent invocations through the Orchestrator.
-- Coordinating technical work through ExecutionController when appropriate.
-- Collecting operation outcomes.
-- Recording coordination progress.
-- Handling partial completion and recoverable failures.
+- Receiving authoritative action outcomes provided by the Orchestrator.
+- Associating each outcome with its originating coordination record and proposed action.
+- Recording confirmed completion, pending, waiting, blocked, failed, or unknown outcomes.
+- Preserving operation references and relevant correlation information.
+- Recording partial completion and recoverable failures.
+- Making recorded outcomes available for subsequent workflow evaluation.
 
-WorkflowActionCoordinator must not execute business operations directly or bypass the responsible services.
+WorkflowActionResultRecorder does not dispatch actions, invoke application services, authorize operations, or create TrustedExecutionContext instances.
 
-Each action must have an identifiable result so that interrupted coordination can determine which operations have already completed.
+It records outcomes reported through the Orchestrator boundary. It must not infer that an action succeeded merely because it was proposed or dispatched.
+
+This is an internal responsibility of WorkflowCoordinator and does not establish a new authorization or execution boundary.
 
 ### 5.4 WorkflowEventHandler
 
@@ -332,15 +368,17 @@ WorkflowEventHandler must:
 - Preserve event correlation and causation information.
 - Prevent duplicate processing.
 - Determine whether reevaluation is required.
-- Delegate workflow evaluation to WorkflowCoordinator.
+- Report the relevant coordination trigger through the established Orchestrator path.
 
 It must not interpret an event as permission to perform an operation.
+
+It must not independently dispatch actions or create a parallel execution path to application services.
 
 Events are evidence of recorded outcomes, not independent authorization.
 
 ### 5.5 WorkflowRecoveryService
 
-Coordinates recovery of incomplete workflow operations after platform interruption.
+Coordinates the identification and analysis of incomplete workflow operations after platform interruption.
 
 Responsibilities include:
 
@@ -348,16 +386,18 @@ Responsibilities include:
 - Inspecting their persisted progress.
 - Identifying actions that have already completed.
 - Identifying actions that remain pending.
-- Checking the authoritative state of affected services.
+- Identifying actions whose outcomes are uncertain.
 - Determining whether coordination can safely resume.
-- Detecting uncertain or inconsistent outcomes.
+- Proposing recovery actions when appropriate.
 - Requesting intervention when safe continuation cannot be established.
 
 Recovery must not blindly repeat an operation because its previous response was not received.
 
-Before resuming an action, the component must establish its current state through the responsible service or operation record.
+Before proposing that an action be repeated, the recovery process must establish its current state through authoritative operation information obtained through the appropriate path.
 
 If an external operation may have completed but its outcome cannot be established, recovery must preserve the uncertainty and request reconciliation or intervention.
+
+Any recovery action that requires an operation against another component must be validated and dispatched by the Orchestrator.
 
 ### 5.6 WorkflowCoordinationRepository
 
@@ -368,7 +408,7 @@ It supports:
 - Creating coordination records.
 - Retrieving coordination records.
 - Recording workflow evaluation results.
-- Recording planned actions.
+- Recording proposed actions.
 - Recording action execution progress.
 - Recording completion and failure information.
 - Identifying incomplete coordination operations.
@@ -412,13 +452,13 @@ A coordination record should preserve, as applicable:
 - Trigger type.
 - Trigger reference.
 - Evaluation result reference or snapshot.
-- Planned actions.
+- Proposed actions.
 - Action execution progress.
 - Creation and update timestamps.
 - Completion information.
 - Error or intervention information.
 
-The record must provide enough information to determine what WorkflowCoordinator intended to do and which actions were actually completed.
+The record must provide enough information to determine what WorkflowCoordinator intended to propose and which actions were actually completed.
 
 It must not become a duplicate representation of the project's authoritative phase, status, task states, or approval decisions.
 
@@ -435,9 +475,13 @@ The MVP uses the six project lifecycle phases already defined by the platform:
 
 WorkflowCoordinator evaluates progression according to the conditions established for each phase.
 
-The authoritative phase remains the one persisted and managed through ProjectService and WorkflowService.
+The authoritative phase is exclusively the one persisted and managed through WorkflowService.
+
+ProjectService does not own the authoritative phase.
 
 WorkflowCoordinator does not maintain an independent phase value.
+
+When a phase transition is appropriate, WorkflowCoordinator proposes the corresponding action. The Orchestrator validates and dispatches the operation to WorkflowService.
 
 ### 6.4 Operational Status
 
@@ -456,20 +500,24 @@ WorkflowCoordinator must respect the current authoritative operational status.
 
 Examples:
 
-- `ACTIVE`: eligible workflow actions may be coordinated.
+- `ACTIVE`: eligible workflow actions may be proposed.
 - `WAITING_APPROVAL`: progression requiring the pending approval must wait.
 - `BLOCKED`: affected workflow progression must remain blocked until the condition is resolved.
 - `PAUSED`: normal workflow advancement must not continue.
 - `COMPLETED`: no new development work may be initiated.
 - `CANCELLED`: no new development work may be initiated.
 
-WorkflowService remains responsible for validating and applying status transitions.
+WorkflowService is the exclusive owner of operational-status validation, transitions, and history.
+
+WorkflowCoordinator evaluates the implications of the current status and may propose an appropriate status transition when required.
+
+The Orchestrator validates and dispatches that operation to WorkflowService.
 
 WorkflowCoordinator must not assume that every project in `ACTIVE` can advance. Task dependencies, approvals, resource availability, and other prerequisites still apply.
 
 ### 6.5 Workflow Actions
 
-A workflow action represents a logical operation required to advance or maintain the development process.
+A workflow action represents a proposed logical operation required to advance or maintain the development process.
 
 Examples include:
 
@@ -477,7 +525,7 @@ Examples include:
 - Coordinating the creation of implementation tasks.
 - Activating an eligible task.
 - Requesting an architectural review.
-- Waiting for a human approval.
+- Requesting a human approval.
 - Coordinating validation after implementation.
 - Returning work to an earlier phase after a rejection or defect.
 - Requesting user intervention.
@@ -491,15 +539,17 @@ Workflow actions must identify:
 - The originating coordination record.
 - The expected result.
 
-A workflow action is not itself a technical execution request.
+A workflow action is a proposal. It is not an executable command, authorization, or permission.
 
-When an action requires an agent invocation or technical execution, WorkflowCoordinator delegates through the appropriate component.
+The Orchestrator independently evaluates each proposed action, validates its admissibility and authorization, and decides whether it may be dispatched.
+
+When an action requires an agent invocation or technical execution, the Orchestrator dispatches it through the appropriate component.
 
 ### 6.6 Workflow Action Outcomes
 
 WorkflowCoordinator must distinguish at least the following conceptual outcomes:
 
-- **COMPLETED:** the requested logical action was confirmed as completed.
+- **COMPLETED:** the requested logical action was confirmed as completed by the responsible component.
 - **PENDING:** the action has been accepted but has not yet completed.
 - **WAITING:** progression depends on an external condition, such as human approval.
 - **BLOCKED:** a required condition prevents continuation.
@@ -508,32 +558,44 @@ WorkflowCoordinator must distinguish at least the following conceptual outcomes:
 
 These outcomes describe coordination progress. They do not replace the status models of projects, tasks, approvals, or technical executions.
 
+WorkflowCoordinator records outcomes reported through the Orchestrator boundary.
+
 `UNKNOWN` must not be interpreted as success or failure.
+
+A proposal that has not been dispatched must not be recorded as a completed action.
 
 ## 7. Workflow Evaluation and Progression
 
 ### 7.1 Evaluation Cycle
 
-A typical workflow evaluation follows these steps:
+A typical workflow evaluation and action cycle follows these steps:
 
-1. Receive a coordination trigger from the Orchestrator or an authorized internal event.
-2. Validate the trigger and its execution context.
-3. Retrieve authoritative project information.
-4. Retrieve relevant task, dependency, approval, and execution information.
-5. Verify that the information is sufficiently consistent for evaluation.
-6. Evaluate current workflow conditions.
-7. Identify eligible next actions.
-8. Produce a structured evaluation result and action plan.
-9. Validate the proposed actions against current platform conditions.
-10. Persist the coordination record.
-11. Delegate approved actions to the responsible components.
-12. Collect and record their outcomes.
-13. Determine whether another evaluation is required.
-14. Report the coordination result to the Orchestrator.
+1. The Orchestrator receives a coordination trigger.
+2. The Orchestrator invokes WorkflowCoordinator.
+3. WorkflowCoordinator evaluates the current workflow situation.
+4. WorkflowCoordinator obtains or receives the authoritative information required for evaluation through the appropriate application-service interfaces.
+5. WorkflowCoordinator verifies that the information is sufficiently consistent for evaluation.
+6. WorkflowEvaluator evaluates current workflow conditions.
+7. WorkflowPlanner identifies eligible next actions.
+8. WorkflowCoordinator persists the evaluation result and proposed actions.
+9. WorkflowCoordinator returns its evaluation and action proposals to the Orchestrator.
+10. The Orchestrator independently evaluates each proposed action.
+11. The Orchestrator validates admissibility and authorization for each action.
+12. The Orchestrator dispatches authorized actions to the responsible components.
+13. The responsible components validate and execute their own business operations.
+14. The Orchestrator receives the authoritative operation outcomes.
+15. The Orchestrator invokes the appropriate WorkflowCoordinator result-recording operation.
+16. WorkflowCoordinator records the actual outcomes.
+17. WorkflowCoordinator reevaluates the workflow when the recorded outcomes or other relevant information require it.
+18. WorkflowCoordinator returns any new proposals or coordination result to the Orchestrator.
 
 An evaluation does not necessarily result in a new action.
 
 The workflow may legitimately remain waiting, blocked, paused, or completed.
+
+The Orchestrator may reject or defer an individual proposal. Such a decision must not be treated as successful execution. The resulting coordination information must be made available to WorkflowCoordinator so it can record the outcome and reevaluate the workflow.
+
+WorkflowCoordinator does not call the Orchestrator to request dispatch. All proposals and result-recording interactions follow the Orchestrator-to-WorkflowCoordinator direction.
 
 ### 7.2 Phase Progression
 
@@ -550,11 +612,13 @@ Examples include:
 | `VALIDATION` | `DELIVERY` | Validation criteria are satisfied. |
 | `DELIVERY` | — | Final delivery approval and completion conditions are satisfied. |
 
-These conditions are governed by the lifecycle model and the responsible application services.
+These conditions are governed by the lifecycle model and WorkflowService.
 
-WorkflowCoordinator determines when to evaluate them and coordinates the corresponding operations.
+WorkflowCoordinator determines when to evaluate them and proposes the corresponding operations.
 
-It does not independently redefine phase transition rules.
+The Orchestrator validates and dispatches each authorized lifecycle operation to WorkflowService.
+
+WorkflowCoordinator does not independently redefine phase transition rules.
 
 ### 7.3 Task Eligibility and Activation
 
@@ -571,6 +635,10 @@ Relevant conditions may include:
 
 TaskService remains authoritative for task dependencies, status transitions, and business validation.
 
+WorkflowCoordinator may propose task creation or activation when its evaluation identifies the corresponding conditions.
+
+The Orchestrator validates and dispatches each authorized task operation to TaskService.
+
 ExecutionController remains responsible for technical scheduling and execution admission.
 
 A logically eligible task is not necessarily guaranteed to start immediately. Technical resources, concurrency limits, and execution prerequisites may still prevent execution.
@@ -580,11 +648,14 @@ A logically eligible task is not necessarily guaranteed to start immediately. Te
 When workflow progression requires an agent contribution:
 
 1. WorkflowCoordinator identifies the required role and work.
-2. The Orchestrator validates the request and coordinates the invocation through AgentManager.
-3. AgentManager performs the agent invocation.
-4. AgentManager returns the validated AgentResult.
-5. The Orchestrator evaluates proposals and coordinates any required application operations.
-6. WorkflowCoordinator reevaluates the workflow using the resulting authoritative information.
+2. WorkflowCoordinator proposes the corresponding agent invocation action.
+3. The Orchestrator validates the request and its authorization.
+4. The Orchestrator dispatches the authorized invocation through AgentManager.
+5. AgentManager performs the agent invocation.
+6. AgentManager returns the validated AgentResult.
+7. The Orchestrator evaluates proposals and coordinates any required application operations.
+8. The Orchestrator provides the relevant authoritative outcomes to WorkflowCoordinator.
+9. WorkflowCoordinator records the outcomes and reevaluates the workflow.
 
 An agent's successful invocation does not automatically imply that its proposed work has been accepted, approved, or completed.
 
@@ -592,14 +663,17 @@ An agent's successful invocation does not automatically imply that its proposed 
 
 When a mandatory approval is required:
 
-1. The responsible component creates the approval request through ApprovalService.
-2. The approval identifies the exact artifact version.
-3. WorkflowCoordinator recognizes that progression depends on the approval.
-4. The appropriate project waiting condition is coordinated through WorkflowService.
-5. The workflow remains pending until a valid decision is recorded.
-6. A relevant approval event triggers reevaluation.
-7. WorkflowCoordinator consults ApprovalService to establish the authoritative decision.
-8. The next action is coordinated according to the recorded decision.
+1. WorkflowCoordinator identifies the approval requirement.
+2. WorkflowCoordinator proposes the corresponding approval request action when one is needed.
+3. The Orchestrator validates and dispatches the authorized operation through ApprovalService.
+4. ApprovalService creates the approval request and identifies the exact artifact version.
+5. WorkflowCoordinator records the actual outcome reported through the Orchestrator.
+6. The appropriate project waiting condition is evaluated.
+7. If a status transition is required, WorkflowCoordinator proposes it and the Orchestrator dispatches it through WorkflowService after validation and authorization.
+8. The workflow remains pending until a valid decision is recorded.
+9. A relevant approval event triggers reevaluation through the established Orchestrator path.
+10. WorkflowCoordinator consults authoritative approval information through the appropriate query interface.
+11. The next action is proposed according to the recorded decision.
 
 Possible decisions include:
 
@@ -622,7 +696,9 @@ The workflow may need to return to an earlier phase because of:
 - Architectural changes.
 - Other explicitly recognized workflow conditions.
 
-WorkflowCoordinator evaluates the impact and coordinates the required return through WorkflowService and the relevant application services.
+WorkflowCoordinator evaluates the impact and proposes the required return through WorkflowService and the relevant application services.
+
+The Orchestrator independently validates and dispatches each authorized operation.
 
 The return must preserve:
 
@@ -654,21 +730,26 @@ Only events relevant to workflow progression should trigger reevaluation.
 
 The event catalogue and event contracts remain owned by the components that produce them.
 
+Events enter workflow coordination through the established event-consumption and Orchestrator path.
+
 ### 8.2 Event Processing
 
-For each relevant event, WorkflowCoordinator must:
+For each relevant event, the event-processing path must:
 
 1. Identify the event and its originating component.
 2. Validate the event contract and required identifiers.
 3. Determine the affected project and workflow.
 4. Check whether the event has already been processed by this consumer.
 5. Persist or confirm the processing record.
-6. Trigger the required workflow evaluation.
-7. Record the processing outcome.
+6. Report the relevant coordination trigger through the Orchestrator.
+7. Allow the Orchestrator to invoke WorkflowCoordinator for the required evaluation.
+8. Record the processing outcome.
 
 Event consumers must be idempotent.
 
 The same event may be delivered more than once. Duplicate delivery must not create duplicate tasks, approvals, agent invocations, or other logical operations.
+
+WorkflowEventHandler does not dispatch the actions proposed after reevaluation.
 
 ### 8.3 Ordering and Concurrency
 
@@ -676,7 +757,7 @@ The platform guarantees event ordering only within the applicable aggregate boun
 
 WorkflowCoordinator must not assume global event ordering across different aggregates.
 
-Before applying an action based on an event, it must verify the current authoritative state through the responsible service.
+Before proposing an action based on an event, it must verify the current authoritative state through the appropriate service interfaces.
 
 Concurrent workflow evaluations for the same project must not cause conflicting phase transitions or duplicate activation of the same logical work.
 
@@ -704,11 +785,13 @@ WorkflowCoordinator must not reconstruct missing state by asking an LLM to guess
 
 The recovery process must distinguish between:
 
-- Actions that were never started.
-- Actions that were accepted but remain pending.
+- Actions that were proposed but never dispatched.
+- Actions that were dispatched and remain pending.
 - Actions confirmed as completed.
 - Actions confirmed as failed.
 - Actions whose outcome is unknown.
+
+A proposed action must not be treated as dispatched merely because it was persisted in a coordination record.
 
 ### 9.2 Interrupted Coordination
 
@@ -716,18 +799,22 @@ If the platform stops during a workflow operation:
 
 1. WorkflowRecoveryService identifies incomplete coordination records.
 2. It retrieves the persisted action progress.
-3. It consults the responsible service for each relevant operation.
-4. It determines which actions are already completed.
-5. It identifies actions that may safely resume.
-6. It avoids repeating operations whose outcomes remain uncertain.
-7. It records the recovery decision.
-8. It requests intervention if safe continuation cannot be established.
+3. It identifies the responsible component for each relevant action.
+4. It determines which actions were never dispatched.
+5. It identifies actions that may already have completed.
+6. It requests or uses authoritative operation information through the appropriate path.
+7. It identifies actions that may safely resume.
+8. It avoids repeating operations whose outcomes remain uncertain.
+9. It records the recovery analysis and proposed next steps.
+10. It requests intervention if safe continuation cannot be established.
+
+Any operation required to resume or reconcile work must be validated and dispatched by the Orchestrator.
 
 ### 9.3 Uncertain Outcomes
 
-An action may have completed in another component even though WorkflowCoordinator did not receive its response.
+An action may have completed in another component even though the Orchestrator or WorkflowCoordinator did not receive its response.
 
-In that situation, the coordinator must inspect the authoritative operation state before deciding what to do.
+In that situation, the recovery process must inspect the authoritative operation state before deciding what to do.
 
 It must not automatically repeat operations that may have non-idempotent effects.
 
@@ -760,6 +847,8 @@ When a project is `PAUSED`, normal workflow advancement must remain suspended.
 
 WorkflowCoordinator may still support permitted inspection, status retrieval, and recovery coordination, provided these operations do not violate the active restrictions.
 
+The Orchestrator remains responsible for enforcing the Emergency Stop and other platform-level restrictions when evaluating and dispatching actions.
+
 ## 10. Persistence and Consistency
 
 WorkflowCoordinator persists its own coordination progress through WorkflowCoordinationRepository.
@@ -784,15 +873,17 @@ Each service remains responsible for persisting its own state changes and corres
 
 WorkflowCoordinator records the progress of the overall coordination operation and resumes it when necessary.
 
+The Orchestrator controls the dispatch of individual actions and provides their actual outcomes for recording.
+
 ### 10.2 Partial Completion
 
-A coordination operation may involve several actions, some of which complete while others fail or remain pending.
+A coordination operation may involve several proposed actions, some of which are dispatched and complete while others are rejected, pending, or remain unresolved.
 
 The coordination record must preserve the outcome of each action.
 
 A later failure must not erase or silently reverse previously completed operations.
 
-Compensation, when required, must be an explicit operation validated by the responsible application services.
+Compensation, when required, must be an explicit operation validated by the responsible application services and authorized through the Orchestrator.
 
 No automatic global rollback is assumed.
 
@@ -813,13 +904,23 @@ It must not:
 - Grant permissions.
 - Expand agent capabilities.
 - Authorize tool requests.
+- Dispatch actions independently.
+- Create or reuse TrustedExecutionContext instances for downstream operations.
 - Bypass human approval.
 - Override global platform restrictions.
 - Execute operations directly against infrastructure.
 
-Every action that can affect project state or initiate work must be coordinated through the appropriate authorized path.
+Every proposed action that can affect project state or initiate work must be evaluated independently by the Orchestrator.
 
-WorkflowCoordinator must validate that its coordination request is associated with a valid project and execution context.
+The Orchestrator is responsible for validating admissibility and authorization before dispatching an operation.
+
+For each authorized downstream operation that requires a TrustedExecutionContext, the Orchestrator creates a fresh context bound to that operation and its project scope.
+
+A context created for one operation must not be reused for another operation.
+
+WorkflowCoordinator does not create, modify, or propagate its own trusted authorization context.
+
+The approved TrustedExecutionContext contract remains the responsibility of the trusted orchestration boundary and the receiving application services.
 
 Agent proposals are untrusted inputs until evaluated and authorized by the Orchestrator.
 
@@ -836,7 +937,8 @@ Relevant records should include:
 - Trigger type and reference.
 - Correlation and causation identifiers.
 - Evaluation outcome.
-- Planned actions.
+- Proposed actions.
+- Action dispatch status, when reported.
 - Action execution outcomes.
 - Waiting or blocked reasons.
 - Recovery decisions.
@@ -850,24 +952,27 @@ WorkflowCoordinator must preserve the platform's correlation identifiers through
 
 The Director's reasoning may be retained according to the platform's agent interaction and audit policies, but it must remain distinct from authoritative workflow decisions.
 
+A proposed action, an authorization decision, a dispatch attempt, and an authoritative operation outcome must remain distinguishable in the coordination history.
+
 ## 13. MVP Scope
 
 The initial implementation of WorkflowCoordinator should support:
 
 1. Coordination of the six defined project lifecycle phases.
-2. Evaluation of project phase and operational status.
-3. Coordination of task activation through TaskService.
+2. Evaluation of project phase and operational status using WorkflowService as the authoritative source.
+3. Coordination proposals for task activation through TaskService.
 4. Evaluation of task dependencies through authoritative service information.
-5. Coordination of agent work through the Orchestrator and AgentManager.
+5. Coordination proposals for agent work through the Orchestrator and AgentManager.
 6. Coordination of human approval waiting and continuation.
-7. Coordination of returns to previous phases.
-8. Reaction to relevant project, task, approval, and execution events.
+7. Coordination proposals for returns to previous phases.
+8. Reaction to relevant project, task, approval, and execution events through the established orchestration path.
 9. Idempotent event processing.
 10. Persistent coordination records.
-11. Recovery of incomplete coordination operations.
-12. Protection against duplicate logical actions.
-13. Emergency Stop and project pause compliance.
-14. Structured logs and traceability.
+11. Recording actual action outcomes reported by the Orchestrator.
+12. Recovery of incomplete coordination operations.
+13. Protection against duplicate logical actions.
+14. Emergency Stop and project pause compliance.
+15. Structured logs and traceability.
 
 The implementation should remain compatible with the existing SQLite-based persistence and event infrastructure.
 
@@ -894,22 +999,28 @@ These capabilities may be considered later if justified by concrete platform req
 The following decisions define the initial architectural baseline:
 
 1. WorkflowCoordinator belongs to the Orchestrator's internal coordination architecture.
-2. The Orchestrator retains central authority over workflow coordination.
-3. WorkflowCoordinator owns logical workflow coordination, not business rules.
-4. WorkflowService owns project lifecycle transition rules.
-5. ProjectService owns project business operations.
-6. TaskService owns task state, dependencies, and task business operations.
-7. ApprovalService owns human approval requests and decisions.
-8. AgentManager owns the technical lifecycle of agent invocations.
-9. ExecutionController owns technical execution lifecycle and scheduling.
-10. ResourceManager owns resource budgets and reservations.
-11. WorkflowCoordinator does not directly invoke agents, tools, or infrastructure.
-12. Agent proposals do not modify authoritative workflow state.
-13. Workflow progression is based on verified conditions and persisted outcomes.
-14. Event processing must be idempotent and recoverable.
-15. Uncertain outcomes must not be treated as successful or blindly retried.
-16. Coordination records must not duplicate authoritative domain state.
-17. Mandatory human approvals and Emergency Stop restrictions cannot be bypassed.
+2. The Orchestrator retains central authority over workflow coordination, authorization, and dispatch.
+3. WorkflowCoordinator owns logical workflow evaluation, action proposals, outcome recording, and reevaluation.
+4. WorkflowCoordinator does not authorize or dispatch its proposed actions.
+5. WorkflowService exclusively owns project lifecycle phase, operational status, transition rules, and history.
+6. ProjectService owns project identity, information, configuration, and administration, not lifecycle state.
+7. TaskService owns task state, dependencies, and task business operations.
+8. ApprovalService owns human approval requests and decisions.
+9. AgentManager owns the technical lifecycle of agent invocations.
+10. ExecutionController owns technical execution lifecycle and scheduling.
+11. ResourceManager owns resource budgets and reservations.
+12. WorkflowCoordinator does not directly invoke agents, tools, application operations, or infrastructure.
+13. The Orchestrator independently evaluates and dispatches each proposed action.
+14. A workflow action plan is a proposal, not an authorization or execution instruction.
+15. The Orchestrator creates a fresh TrustedExecutionContext for each authorized operation that requires one.
+16. WorkflowCoordinator does not create or reuse TrustedExecutionContext instances.
+17. Agent proposals do not modify authoritative workflow state.
+18. Workflow progression is based on verified conditions and persisted outcomes.
+19. WorkflowCoordinator records actual outcomes and does not presume successful execution.
+20. Event processing must be idempotent and recoverable.
+21. Uncertain outcomes must not be treated as successful or blindly retried.
+22. Coordination records must not duplicate authoritative domain state.
+23. Mandatory human approvals and Emergency Stop restrictions cannot be bypassed.
 
 ## 16. Dependencies and Future Specifications
 
@@ -925,14 +1036,16 @@ The implementation of WorkflowCoordinator depends on the following component con
 - Event consumption and publication contracts.
 - WorkflowCoordinationRepository interface.
 
-The following documents should be prepared after this architecture design has been reviewed and approved:
+The following documents define or will further define its implementation:
 
 1. `docs/04-specifications/workflow-coordinator-interface.md`
 2. `docs/05-quality/workflow-coordinator-test-strategy.md`
 
-The interface specification will define the public and internal contracts, data structures, operation results, and error handling.
+The interface specification will define the public and internal contracts, data structures, operation results, interaction with the Orchestrator, and error handling.
 
 The test strategy will define unit, integration, recovery, idempotency, concurrency, and component-boundary tests.
+
+The WorkflowCoordinator interface must remain consistent with the approved WorkflowService and Orchestrator contracts. It must not introduce parallel lifecycle DTOs, generic execution contexts, or direct-dispatch operations that contradict those contracts.
 
 ## 17. Open Implementation Considerations
 
@@ -945,4 +1058,6 @@ The following details are intentionally left for the interface and implementatio
 - Concurrency-control mechanism for simultaneous evaluations.
 - Retry and backoff configuration for event processing.
 - Exact recovery inspection and reconciliation operations.
-- Concrete mapping between workflow actions and application-service
+- Concrete mapping between workflow actions and application-service operations.
+
+These details must be resolved without changing the architectural ownership and interaction boundaries established in this document.

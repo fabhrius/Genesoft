@@ -1,11 +1,18 @@
 
+
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from types import MappingProxyType
 
 from ai_software_development_team.domain.shared.errors import PlatformError
 
 from .enums import (
     CoordinationStatus,
+    WorkflowActionDispatchStatus,
+    WorkflowActionNonDispatchReason,
+    WorkflowActionOutcomeStatus,
+    WorkflowActionType,
     WorkflowConditionType,
     WorkflowEvaluationOutcome,
     WorkflowEvaluationSourceStatus,
@@ -311,5 +318,288 @@ class WorkflowEvaluation:
 
         if value.tzinfo is None or value.utcoffset() != timedelta(0):
             raise ValueError(f"{field_name} must be timezone-aware UTC.")
+
+
+def _freeze_parameter_value(value: object) -> object:
+    """Return an immutable representation of a parameter value."""
+    if isinstance(value, Mapping):
+        frozen_items: dict[str, object] = {}
+
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise TypeError("Parameter mapping keys must be strings.")
+
+            if not key.strip():
+                raise ValueError("Parameter mapping keys must not be empty.")
+
+            frozen_items[key] = _freeze_parameter_value(item)
+
+        return MappingProxyType(frozen_items)
+
+    if isinstance(value, (list, tuple)):
+        return tuple(_freeze_parameter_value(item) for item in value)
+
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+
+    raise TypeError("Parameter values must use supported immutable data types.")
+
+
+@dataclass(frozen=True)
+class WorkflowAction:
+    action_id: str
+    action_type: WorkflowActionType
+    project_id: str
+    task_id: str | None
+    target_reference: str | None
+    responsible_component: str
+    parameters: Mapping[str, object]
+    prerequisites: tuple[str, ...]
+    idempotency_key: str
+    originating_coordination_id: str
+    expected_result: str
+
+    def __post_init__(self) -> None:
+        self._validate_non_empty_string("action_id", self.action_id)
+        self._validate_non_empty_string("project_id", self.project_id)
+        self._validate_non_empty_string(
+            "responsible_component",
+            self.responsible_component,
+        )
+        self._validate_non_empty_string(
+            "idempotency_key",
+            self.idempotency_key,
+        )
+        self._validate_non_empty_string(
+            "originating_coordination_id",
+            self.originating_coordination_id,
+        )
+        self._validate_non_empty_string(
+            "expected_result",
+            self.expected_result,
+        )
+
+        if not isinstance(self.action_type, WorkflowActionType):
+            raise TypeError("action_type must be a WorkflowActionType.")
+
+        self._validate_optional_string("task_id", self.task_id)
+        self._validate_optional_string(
+            "target_reference",
+            self.target_reference,
+        )
+
+        if not isinstance(self.parameters, Mapping):
+            raise TypeError("parameters must be a mapping.")
+
+        frozen_parameters = _freeze_parameter_value(self.parameters)
+        object.__setattr__(self, "parameters", frozen_parameters)
+
+        if not isinstance(self.prerequisites, tuple):
+            raise TypeError("prerequisites must be a tuple.")
+
+        for prerequisite in self.prerequisites:
+            self._validate_non_empty_string("prerequisite", prerequisite)
+
+        if len(set(self.prerequisites)) != len(self.prerequisites):
+            raise ValueError("prerequisites must not contain duplicates.")
+
+    @staticmethod
+    def _validate_non_empty_string(field_name: str, value: object) -> None:
+        if not isinstance(value, str):
+            raise TypeError(f"{field_name} must be a string.")
+
+        if not value.strip():
+            raise ValueError(f"{field_name} must not be empty.")
+
+    @staticmethod
+    def _validate_optional_string(field_name: str, value: object) -> None:
+        if value is not None:
+            WorkflowAction._validate_non_empty_string(field_name, value)
+
+
+@dataclass(frozen=True)
+class WorkflowActionPlan:
+    """Immutable plan containing the actions proposed for a coordination."""
+
+    plan_id: str
+    coordination_id: str
+    project_id: str
+    evaluation_id: str
+    actions: tuple[WorkflowAction, ...]
+    created_at: datetime
+    plan_version: str
+
+    def __post_init__(self) -> None:
+        required_fields = (
+            ("plan_id", self.plan_id),
+            ("coordination_id", self.coordination_id),
+            ("project_id", self.project_id),
+            ("evaluation_id", self.evaluation_id),
+            ("plan_version", self.plan_version),
+        )
+
+        for field_name, value in required_fields:
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{field_name} must be a non-empty string.")
+
+        if not isinstance(self.actions, tuple):
+            raise ValueError("actions must be a tuple.")
+
+        if not all(isinstance(action, WorkflowAction) for action in self.actions):
+            raise ValueError("all actions must be WorkflowAction instances.")
+
+        if not isinstance(self.created_at, datetime):
+            raise ValueError("created_at must be a datetime.")
+
+        if self.created_at.tzinfo is None or self.created_at.utcoffset() is None:
+            raise ValueError("created_at must be timezone-aware.")
+
+        action_by_id: dict[str, WorkflowAction] = {}
+
+        for action in self.actions:
+            if action.project_id != self.project_id:
+                raise ValueError("all actions must belong to the plan project.")
+
+            if action.action_id in action_by_id:
+                raise ValueError("action_id values must be unique within the plan.")
+
+            action_by_id[action.action_id] = action
+
+        in_degree = {action_id: 0 for action_id in action_by_id}
+        dependents = {action_id: [] for action_id in action_by_id}
+
+        for action in self.actions:
+            for prerequisite_id in action.prerequisites:
+                if prerequisite_id not in action_by_id:
+                    raise ValueError(
+                        "every action prerequisite must reference an action in the plan."
+                    )
+
+                in_degree[action.action_id] += 1
+                dependents[prerequisite_id].append(action.action_id)
+
+        ready = [
+            action_id
+            for action_id, degree in in_degree.items()
+            if degree == 0
+        ]
+
+        processed_count = 0
+
+        while ready:
+            current_id = ready.pop()
+            processed_count += 1
+
+            for dependent_id in dependents[current_id]:
+                in_degree[dependent_id] -= 1
+
+                if in_degree[dependent_id] == 0:
+                    ready.append(dependent_id)
+
+        if processed_count != len(action_by_id):
+            raise ValueError("action dependencies must not contain cycles.")
+
+
+
+@dataclass(frozen=True)
+class WorkflowActionOutcomeRequest:
+    """Immutable outcome observation reported by the Orchestrator."""
+
+    outcome_id: str
+    coordination_id: str
+    action_id: str
+    dispatch_status: WorkflowActionDispatchStatus
+    non_dispatch_reason: WorkflowActionNonDispatchReason | None
+    operation_reference: str | None
+    outcome_status: WorkflowActionOutcomeStatus | None
+    error: PlatformError | None
+    observed_at: datetime
+    correlation_id: str
+    causation_id: str | None
+
+    def __post_init__(self) -> None:
+        required_fields = (
+            ("outcome_id", self.outcome_id),
+            ("coordination_id", self.coordination_id),
+            ("action_id", self.action_id),
+            ("correlation_id", self.correlation_id),
+        )
+
+        for field_name, value in required_fields:
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{field_name} must be a non-empty string.")
+
+        if not isinstance(self.dispatch_status, WorkflowActionDispatchStatus):
+            raise ValueError("dispatch_status must be a WorkflowActionDispatchStatus.")
+
+        if self.non_dispatch_reason is not None and not isinstance(
+            self.non_dispatch_reason,
+            WorkflowActionNonDispatchReason,
+        ):
+            raise ValueError(
+                "non_dispatch_reason must be a WorkflowActionNonDispatchReason or None."
+            )
+
+        if self.outcome_status is not None and not isinstance(
+            self.outcome_status,
+            WorkflowActionOutcomeStatus,
+        ):
+            raise ValueError(
+                "outcome_status must be a WorkflowActionOutcomeStatus or None."
+            )
+
+        if self.operation_reference is not None:
+            if (
+                not isinstance(self.operation_reference, str)
+                or not self.operation_reference.strip()
+            ):
+                raise ValueError(
+                    "operation_reference must be a non-empty string or None."
+                )
+
+        if self.causation_id is not None:
+            if not isinstance(self.causation_id, str) or not self.causation_id.strip():
+                raise ValueError("causation_id must be a non-empty string or None.")
+
+        if self.error is not None and not isinstance(self.error, PlatformError):
+            raise ValueError("error must be a PlatformError or None.")
+
+        if not isinstance(self.observed_at, datetime):
+            raise ValueError("observed_at must be a datetime.")
+
+        if self.observed_at.tzinfo is None or self.observed_at.utcoffset() is None:
+            raise ValueError("observed_at must be timezone-aware.")
+
+        if self.dispatch_status is WorkflowActionDispatchStatus.NOT_DISPATCHED:
+            if self.non_dispatch_reason is None:
+                raise ValueError(
+                    "non_dispatch_reason is required when the action was not dispatched."
+                )
+
+            if self.operation_reference is not None:
+                raise ValueError(
+                    "operation_reference must be None when the action was not dispatched."
+                )
+
+            if self.outcome_status is not None:
+                raise ValueError(
+                    "outcome_status must be None when the action was not dispatched."
+                )
+
+        else:
+            if self.non_dispatch_reason is not None:
+                raise ValueError(
+                    "non_dispatch_reason must be None when the action was dispatched."
+                )
+
+            if self.operation_reference is None:
+                raise ValueError(
+                    "operation_reference is required when the action was dispatched."
+                )
+
+            if self.outcome_status is None:
+                raise ValueError(
+                    "outcome_status is required when the action was dispatched."
+                )
 
 

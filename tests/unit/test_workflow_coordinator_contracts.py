@@ -1,10 +1,13 @@
 
-from dataclasses import FrozenInstanceError
+from dataclasses import FrozenInstanceError, replace
 from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
 from ai_software_development_team.application.workflow_coordinator.contracts import (
+    WorkflowAction,
+    WorkflowActionOutcomeRequest,
+    WorkflowActionPlan,
     WorkflowCondition,
     WorkflowCoordinationRequest,
     WorkflowCoordinationSnapshot,
@@ -13,6 +16,10 @@ from ai_software_development_team.application.workflow_coordinator.contracts imp
 )
 from ai_software_development_team.application.workflow_coordinator.enums import (
     CoordinationStatus,
+    WorkflowActionDispatchStatus,
+    WorkflowActionNonDispatchReason,
+    WorkflowActionOutcomeStatus,
+    WorkflowActionType,
     WorkflowConditionType,
     WorkflowEvaluationOutcome,
     WorkflowEvaluationSourceStatus,
@@ -575,5 +582,522 @@ def test_workflow_evaluation_is_immutable():
 
     with pytest.raises(FrozenInstanceError):
         evaluation.outcome = WorkflowEvaluationOutcome.BLOCKED
+
+
+def create_valid_action() -> WorkflowAction:
+    return WorkflowAction(
+        action_id="action-001",
+        action_type=WorkflowActionType.ACTIVATE_TASK,
+        project_id="project-001",
+        task_id="task-001",
+        target_reference=None,
+        responsible_component="TaskService",
+        parameters={"priority": "HIGH"},
+        prerequisites=(),
+        idempotency_key="action-idempotency-001",
+        originating_coordination_id="coordination-001",
+        expected_result="Task activated successfully.",
+    )
+
+
+def test_workflow_action_can_be_created():
+    action = create_valid_action()
+
+    assert action.action_id == "action-001"
+    assert action.action_type is WorkflowActionType.ACTIVATE_TASK
+    assert action.project_id == "project-001"
+    assert action.task_id == "task-001"
+    assert action.responsible_component == "TaskService"
+    assert action.parameters["priority"] == "HIGH"
+    assert action.prerequisites == ()
+
+
+@pytest.mark.parametrize(
+    "field_name",
+    [
+        "action_id",
+        "project_id",
+        "responsible_component",
+        "idempotency_key",
+        "originating_coordination_id",
+        "expected_result",
+    ],
+)
+@pytest.mark.parametrize("value", ["", "   "])
+def test_action_rejects_empty_required_strings(field_name, value):
+    action = create_valid_action()
+    values = {**action.__dict__, field_name: value}
+
+    with pytest.raises(ValueError):
+        WorkflowAction(**values)
+
+
+@pytest.mark.parametrize(
+    "field_name",
+    [
+        "action_id",
+        "project_id",
+        "responsible_component",
+        "idempotency_key",
+        "originating_coordination_id",
+        "expected_result",
+    ],
+)
+def test_action_rejects_invalid_required_string_types(field_name):
+    action = create_valid_action()
+    values = {**action.__dict__, field_name: 123}
+
+    with pytest.raises(TypeError):
+        WorkflowAction(**values)
+
+
+def test_action_rejects_invalid_action_type():
+    action = create_valid_action()
+    values = {**action.__dict__, "action_type": "ACTIVATE_TASK"}
+
+    with pytest.raises(TypeError):
+        WorkflowAction(**values)
+
+
+@pytest.mark.parametrize("field_name", ["task_id", "target_reference"])
+@pytest.mark.parametrize("value", ["", "   "])
+def test_action_rejects_empty_optional_strings(field_name, value):
+    action = create_valid_action()
+    values = {**action.__dict__, field_name: value}
+
+    with pytest.raises(ValueError):
+        WorkflowAction(**values)
+
+
+@pytest.mark.parametrize("field_name", ["task_id", "target_reference"])
+def test_action_rejects_invalid_optional_string_types(field_name):
+    action = create_valid_action()
+    values = {**action.__dict__, field_name: 123}
+
+    with pytest.raises(TypeError):
+        WorkflowAction(**values)
+
+
+def test_action_rejects_non_mapping_parameters():
+    action = create_valid_action()
+    values = {**action.__dict__, "parameters": ["invalid"]}
+
+    with pytest.raises(TypeError):
+        WorkflowAction(**values)
+
+
+def test_action_rejects_non_string_parameter_keys():
+    action = create_valid_action()
+    values = {**action.__dict__, "parameters": {123: "value"}}
+
+    with pytest.raises(TypeError):
+        WorkflowAction(**values)
+
+
+def test_action_rejects_empty_parameter_keys():
+    action = create_valid_action()
+    values = {**action.__dict__, "parameters": {" ": "value"}}
+
+    with pytest.raises(ValueError):
+        WorkflowAction(**values)
+
+
+def test_action_rejects_unsupported_parameter_values():
+    action = create_valid_action()
+    values = {**action.__dict__, "parameters": {"value": object()}}
+
+    with pytest.raises(TypeError):
+        WorkflowAction(**values)
+
+
+def test_action_parameters_are_immutable():
+    action = create_valid_action()
+
+    with pytest.raises(TypeError):
+        action.parameters["priority"] = "LOW"
+
+
+def test_action_parameters_are_defensively_copied():
+    parameters = {"priority": "HIGH"}
+
+    action = WorkflowAction(
+        **{
+            **create_valid_action().__dict__,
+            "parameters": parameters,
+        }
+    )
+
+    parameters["priority"] = "LOW"
+
+    assert action.parameters["priority"] == "HIGH"
+
+
+def test_action_nested_parameters_are_immutable():
+    action = WorkflowAction(
+        **{
+            **create_valid_action().__dict__,
+            "parameters": {
+                "configuration": {
+                    "enabled": True,
+                    "tags": ["python", "agents"],
+                }
+            },
+        }
+    )
+
+    with pytest.raises(TypeError):
+        action.parameters["configuration"]["enabled"] = False
+
+    assert action.parameters["configuration"]["tags"] == (
+        "python",
+        "agents",
+    )
+
+
+def test_action_rejects_non_tuple_prerequisites():
+    action = create_valid_action()
+    values = {**action.__dict__, "prerequisites": ["action-002"]}
+
+    with pytest.raises(TypeError):
+        WorkflowAction(**values)
+
+
+def test_action_rejects_empty_prerequisite_identifiers():
+    action = create_valid_action()
+    values = {**action.__dict__, "prerequisites": ("action-002", "")}
+
+    with pytest.raises(ValueError):
+        WorkflowAction(**values)
+
+
+def test_action_rejects_invalid_prerequisite_types():
+    action = create_valid_action()
+    values = {**action.__dict__, "prerequisites": (123,)}
+
+    with pytest.raises(TypeError):
+        WorkflowAction(**values)
+
+
+def test_action_rejects_duplicate_prerequisites():
+    action = create_valid_action()
+    values = {
+        **action.__dict__,
+        "prerequisites": ("action-002", "action-002"),
+    }
+
+    with pytest.raises(ValueError):
+        WorkflowAction(**values)
+
+
+def test_action_is_immutable():
+    action = create_valid_action()
+
+    with pytest.raises(FrozenInstanceError):
+        action.project_id = "another-project"
+
+
+def create_valid_action_plan() -> WorkflowActionPlan:
+    return WorkflowActionPlan(
+        plan_id="plan-001",
+        coordination_id="coordination-001",
+        project_id="project-001",
+        evaluation_id="evaluation-001",
+        actions=(create_valid_action(),),
+        created_at=datetime.now(UTC),
+        plan_version="0.1",
+    )
+
+
+def test_workflow_action_plan_accepts_valid_data() -> None:
+    plan = create_valid_action_plan()
+
+    assert plan.plan_id == "plan-001"
+    assert plan.coordination_id == "coordination-001"
+    assert plan.project_id == "project-001"
+    assert plan.evaluation_id == "evaluation-001"
+    assert len(plan.actions) == 1
+    assert plan.plan_version == "0.1"
+
+
+def test_workflow_action_plan_accepts_empty_actions() -> None:
+    plan = replace(create_valid_action_plan(), actions=())
+
+    assert plan.actions == ()
+
+
+@pytest.mark.parametrize(
+    ("field_name", "value"),
+    [
+        ("plan_id", ""),
+        ("coordination_id", ""),
+        ("project_id", ""),
+        ("evaluation_id", ""),
+        ("plan_version", ""),
+    ],
+)
+def test_workflow_action_plan_rejects_empty_required_fields(
+    field_name: str,
+    value: str,
+) -> None:
+    with pytest.raises(ValueError):
+        replace(create_valid_action_plan(), **{field_name: value})
+
+
+def test_workflow_action_plan_rejects_non_tuple_actions() -> None:
+    action = create_valid_action()
+
+    with pytest.raises(ValueError, match="actions must be a tuple"):
+        replace(create_valid_action_plan(), actions=[action])
+
+
+def test_workflow_action_plan_rejects_invalid_action_items() -> None:
+    with pytest.raises(ValueError, match="WorkflowAction instances"):
+        replace(create_valid_action_plan(), actions=("invalid",))
+
+
+def test_workflow_action_plan_rejects_actions_from_another_project() -> None:
+    action = replace(create_valid_action(), project_id="project-002")
+
+    with pytest.raises(ValueError, match="plan project"):
+        replace(create_valid_action_plan(), actions=(action,))
+
+
+def test_workflow_action_plan_rejects_duplicate_action_ids() -> None:
+    action = create_valid_action()
+
+    with pytest.raises(ValueError, match="must be unique"):
+        replace(create_valid_action_plan(), actions=(action, action))
+
+
+def test_workflow_action_plan_rejects_missing_prerequisite() -> None:
+    action = replace(
+        create_valid_action(),
+        prerequisites=("missing-action",),
+    )
+
+    with pytest.raises(ValueError, match="prerequisite"):
+        replace(create_valid_action_plan(), actions=(action,))
+
+
+def test_workflow_action_plan_accepts_valid_dependencies() -> None:
+    first_action = create_valid_action()
+
+    second_action = replace(
+        first_action,
+        action_id="action-002",
+        prerequisites=(first_action.action_id,),
+    )
+
+    plan = replace(
+        create_valid_action_plan(),
+        actions=(first_action, second_action),
+    )
+
+    assert len(plan.actions) == 2
+    assert plan.actions[1].prerequisites == ("action-001",)
+
+
+def test_workflow_action_plan_rejects_cyclic_dependencies() -> None:
+    first_action = replace(
+        create_valid_action(),
+        action_id="action-001",
+        prerequisites=("action-002",),
+    )
+
+    second_action = replace(
+        create_valid_action(),
+        action_id="action-002",
+        prerequisites=("action-001",),
+    )
+
+    with pytest.raises(ValueError, match="cycles"):
+        replace(
+            create_valid_action_plan(),
+            actions=(first_action, second_action),
+        )
+
+
+def test_workflow_action_plan_rejects_naive_created_at() -> None:
+    with pytest.raises(ValueError, match="timezone-aware"):
+        replace(
+            create_valid_action_plan(),
+            created_at=datetime(2026, 12, 28, 12, 0, 0),
+        )
+
+
+def create_valid_action_outcome_request() -> WorkflowActionOutcomeRequest:
+    return WorkflowActionOutcomeRequest(
+        outcome_id="outcome-001",
+        coordination_id="coordination-001",
+        action_id="action-001",
+        dispatch_status=WorkflowActionDispatchStatus.DISPATCHED,
+        non_dispatch_reason=None,
+        operation_reference="operation-001",
+        outcome_status=WorkflowActionOutcomeStatus.COMPLETED,
+        error=None,
+        observed_at=datetime.now(UTC),
+        correlation_id="correlation-001",
+        causation_id="causation-001",
+    )
+
+
+def test_workflow_action_outcome_request_accepts_dispatched_action() -> None:
+    request = create_valid_action_outcome_request()
+
+    assert request.dispatch_status is WorkflowActionDispatchStatus.DISPATCHED
+    assert request.operation_reference == "operation-001"
+    assert request.outcome_status is WorkflowActionOutcomeStatus.COMPLETED
+
+
+def test_workflow_action_outcome_request_accepts_not_dispatched_action() -> None:
+    request = WorkflowActionOutcomeRequest(
+        outcome_id="outcome-002",
+        coordination_id="coordination-001",
+        action_id="action-001",
+        dispatch_status=WorkflowActionDispatchStatus.NOT_DISPATCHED,
+        non_dispatch_reason=WorkflowActionNonDispatchReason.AUTHORIZATION_REJECTED,
+        operation_reference=None,
+        outcome_status=None,
+        error=None,
+        observed_at=datetime.now(UTC),
+        correlation_id="correlation-001",
+        causation_id=None,
+    )
+
+    assert request.dispatch_status is WorkflowActionDispatchStatus.NOT_DISPATCHED
+    assert request.non_dispatch_reason is (
+        WorkflowActionNonDispatchReason.AUTHORIZATION_REJECTED
+    )
+    assert request.operation_reference is None
+    assert request.outcome_status is None
+
+
+@pytest.mark.parametrize(
+    "field_name",
+    ["outcome_id", "coordination_id", "action_id", "correlation_id"],
+)
+def test_workflow_action_outcome_request_rejects_empty_required_fields(
+    field_name: str,
+) -> None:
+    with pytest.raises(ValueError):
+        replace(
+            create_valid_action_outcome_request(),
+            **{field_name: ""},
+        )
+
+
+def test_workflow_action_outcome_request_rejects_missing_non_dispatch_reason() -> None:
+    with pytest.raises(ValueError, match="non_dispatch_reason is required"):
+        replace(
+            create_valid_action_outcome_request(),
+            dispatch_status=WorkflowActionDispatchStatus.NOT_DISPATCHED,
+            non_dispatch_reason=None,
+            operation_reference=None,
+            outcome_status=None,
+        )
+
+
+def test_workflow_action_outcome_request_rejects_operation_reference_when_not_dispatched() -> None:
+    with pytest.raises(ValueError, match="operation_reference must be None"):
+        replace(
+            create_valid_action_outcome_request(),
+            dispatch_status=WorkflowActionDispatchStatus.NOT_DISPATCHED,
+            non_dispatch_reason=WorkflowActionNonDispatchReason.DEFERRED,
+        )
+
+
+def test_workflow_action_outcome_request_rejects_outcome_when_not_dispatched() -> None:
+    with pytest.raises(ValueError, match="outcome_status must be None"):
+        replace(
+            create_valid_action_outcome_request(),
+            dispatch_status=WorkflowActionDispatchStatus.NOT_DISPATCHED,
+            non_dispatch_reason=WorkflowActionNonDispatchReason.DEFERRED,
+            operation_reference=None,
+        )
+
+
+def test_workflow_action_outcome_request_rejects_non_dispatch_reason_when_dispatched() -> None:
+    with pytest.raises(ValueError, match="non_dispatch_reason must be None"):
+        replace(
+            create_valid_action_outcome_request(),
+            non_dispatch_reason=WorkflowActionNonDispatchReason.DEFERRED,
+        )
+
+
+def test_workflow_action_outcome_request_rejects_missing_operation_reference() -> None:
+    with pytest.raises(ValueError, match="operation_reference is required"):
+        replace(
+            create_valid_action_outcome_request(),
+            operation_reference=None,
+        )
+
+
+def test_workflow_action_outcome_request_rejects_missing_outcome_status() -> None:
+    with pytest.raises(ValueError, match="outcome_status is required"):
+        replace(
+            create_valid_action_outcome_request(),
+            outcome_status=None,
+        )
+
+
+def test_workflow_action_outcome_request_rejects_empty_operation_reference() -> None:
+    with pytest.raises(ValueError, match="operation_reference must be a non-empty string"):
+        replace(
+            create_valid_action_outcome_request(),
+            operation_reference=" ",
+        )
+
+
+def test_workflow_action_outcome_request_rejects_empty_causation_id() -> None:
+    with pytest.raises(ValueError, match="causation_id must be a non-empty string"):
+        replace(
+            create_valid_action_outcome_request(),
+            causation_id=" ",
+        )
+
+
+def test_workflow_action_outcome_request_rejects_invalid_dispatch_status() -> None:
+    with pytest.raises(ValueError, match="dispatch_status"):
+        replace(
+            create_valid_action_outcome_request(),
+            dispatch_status="DISPATCHED",
+        )
+
+
+def test_workflow_action_outcome_request_rejects_invalid_non_dispatch_reason() -> None:
+    with pytest.raises(ValueError, match="non_dispatch_reason"):
+        replace(
+            create_valid_action_outcome_request(),
+            non_dispatch_reason="DEFERRED",
+        )
+
+
+def test_workflow_action_outcome_request_rejects_invalid_outcome_status() -> None:
+    with pytest.raises(ValueError, match="outcome_status"):
+        replace(
+            create_valid_action_outcome_request(),
+            outcome_status="COMPLETED",
+        )
+
+
+def test_workflow_action_outcome_request_rejects_naive_observed_at() -> None:
+    with pytest.raises(ValueError, match="timezone-aware"):
+        replace(
+            create_valid_action_outcome_request(),
+            observed_at=datetime(2026, 12, 28, 12, 0, 0),
+        )
+
+
+def test_workflow_action_outcome_request_accepts_unknown_outcome() -> None:
+    request = replace(
+        create_valid_action_outcome_request(),
+        outcome_status=WorkflowActionOutcomeStatus.UNKNOWN,
+    )
+
+    assert request.outcome_status is WorkflowActionOutcomeStatus.UNKNOWN
+
+
+
+
 
 

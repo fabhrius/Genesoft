@@ -11,6 +11,7 @@ from ai_software_development_team.application.workflow_coordinator.contracts imp
     WorkflowActionResult,
     WorkflowCondition,
     WorkflowCoordinationRequest,
+    WorkflowCoordinationResult,
     WorkflowCoordinationSnapshot,
     WorkflowEvaluation,
     WorkflowEvaluationSourceObservation,
@@ -1283,3 +1284,234 @@ def test_workflow_action_result_preserves_observation_identity() -> None:
     assert first_result is not second_result
 
 
+def test_workflow_coordination_result_accepts_valid_data() -> None:
+    action_plan = create_valid_action_plan()
+    action_result = replace(
+        create_valid_workflow_action_result(),
+        coordination_id=action_plan.coordination_id,
+    )
+
+    result = WorkflowCoordinationResult(
+        coordination_id=action_plan.coordination_id,
+        project_id=action_plan.project_id,
+        status=CoordinationStatus.PLANNED,
+        evaluation=None,
+        action_plan=action_plan,
+        action_results=(action_result,),
+        message="Coordination plan created.",
+    )
+
+    assert result.coordination_id == action_plan.coordination_id
+    assert result.project_id == action_plan.project_id
+    assert result.status is CoordinationStatus.PLANNED
+    assert result.action_plan is action_plan
+    assert result.action_results == (action_result,)
+    assert result.message == "Coordination plan created."
+
+
+def test_workflow_coordination_result_accepts_empty_optional_data() -> None:
+    result = WorkflowCoordinationResult(
+        coordination_id="coordination-001",
+        project_id="project-001",
+        status=CoordinationStatus.PENDING,
+        evaluation=None,
+        action_plan=None,
+        action_results=(),
+        message=None,
+    )
+
+    assert result.evaluation is None
+    assert result.action_plan is None
+    assert result.action_results == ()
+    assert result.message is None
+
+
+@pytest.mark.parametrize(
+    "coordination_id",
+    ["", " ", None, 123],
+)
+def test_workflow_coordination_result_rejects_invalid_coordination_id(
+    coordination_id: object,
+) -> None:
+    with pytest.raises(ValueError):
+        WorkflowCoordinationResult(
+            coordination_id=coordination_id,
+            project_id="project-001",
+            status=CoordinationStatus.PENDING,
+            evaluation=None,
+            action_plan=None,
+            action_results=(),
+            message=None,
+        )
+
+
+@pytest.mark.parametrize(
+    "project_id",
+    ["", " ", None, 123],
+)
+def test_workflow_coordination_result_rejects_invalid_project_id(
+    project_id: object,
+) -> None:
+    with pytest.raises(ValueError):
+        WorkflowCoordinationResult(
+            coordination_id="coordination-001",
+            project_id=project_id,
+            status=CoordinationStatus.PENDING,
+            evaluation=None,
+            action_plan=None,
+            action_results=(),
+            message=None,
+        )
+
+
+def test_workflow_coordination_result_rejects_invalid_status() -> None:
+    with pytest.raises(ValueError):
+        WorkflowCoordinationResult(
+            coordination_id="coordination-001",
+            project_id="project-001",
+            status="PLANNED",
+            evaluation=None,
+            action_plan=None,
+            action_results=(),
+            message=None,
+        )
+
+
+def test_workflow_coordination_result_rejects_invalid_evaluation_type() -> None:
+    with pytest.raises(ValueError):
+        WorkflowCoordinationResult(
+            coordination_id="coordination-001",
+            project_id="project-001",
+            status=CoordinationStatus.PLANNED,
+            evaluation="invalid",
+            action_plan=None,
+            action_results=(),
+            message=None,
+        )
+
+
+def test_workflow_coordination_result_rejects_invalid_action_plan_type() -> None:
+    with pytest.raises(ValueError):
+        WorkflowCoordinationResult(
+            coordination_id="coordination-001",
+            project_id="project-001",
+            status=CoordinationStatus.PLANNED,
+            evaluation=None,
+            action_plan="invalid",
+            action_results=(),
+            message=None,
+        )
+
+
+def test_workflow_coordination_result_rejects_invalid_action_results_type() -> None:
+    with pytest.raises(ValueError):
+        WorkflowCoordinationResult(
+            coordination_id="coordination-001",
+            project_id="project-001",
+            status=CoordinationStatus.PLANNED,
+            evaluation=None,
+            action_plan=None,
+            action_results=[],
+            message=None,
+        )
+
+
+def test_workflow_coordination_result_rejects_invalid_action_result_item() -> None:
+    with pytest.raises(ValueError):
+        WorkflowCoordinationResult(
+            coordination_id="coordination-001",
+            project_id="project-001",
+            status=CoordinationStatus.PLANNED,
+            evaluation=None,
+            action_plan=None,
+            action_results=("invalid",),
+            message=None,
+        )
+
+
+def test_workflow_coordination_result_rejects_invalid_message() -> None:
+    with pytest.raises(ValueError):
+        WorkflowCoordinationResult(
+            coordination_id="coordination-001",
+            project_id="project-001",
+            status=CoordinationStatus.PLANNED,
+            evaluation=None,
+            action_plan=None,
+            action_results=(),
+            message=123,
+        )
+
+
+def test_workflow_coordination_result_rejects_action_plan_coordination_mismatch() -> None:
+    action_plan = create_valid_action_plan()
+
+    with pytest.raises(ValueError):
+        WorkflowCoordinationResult(
+            coordination_id="different-coordination",
+            project_id=action_plan.project_id,
+            status=CoordinationStatus.PLANNED,
+            evaluation=None,
+            action_plan=action_plan,
+            action_results=(),
+            message=None,
+        )
+
+
+def test_workflow_coordination_result_rejects_action_plan_project_mismatch() -> None:
+    action_plan = create_valid_action_plan()
+
+    with pytest.raises(ValueError):
+        WorkflowCoordinationResult(
+            coordination_id=action_plan.coordination_id,
+            project_id="different-project",
+            status=CoordinationStatus.PLANNED,
+            evaluation=None,
+            action_plan=action_plan,
+            action_results=(),
+            message=None,
+        )
+
+
+def test_workflow_coordination_result_rejects_action_result_coordination_mismatch() -> None:
+    action_result = create_valid_workflow_action_result()
+
+    with pytest.raises(ValueError):
+        WorkflowCoordinationResult(
+            coordination_id="different-coordination",
+            project_id="project-001",
+            status=CoordinationStatus.PLANNED,
+            evaluation=None,
+            action_plan=None,
+            action_results=(action_result,),
+            message=None,
+        )
+
+
+def test_workflow_coordination_result_rejects_duplicate_outcome_ids() -> None:
+    action_result = create_valid_workflow_action_result()
+
+    with pytest.raises(ValueError):
+        WorkflowCoordinationResult(
+            coordination_id=action_result.coordination_id,
+            project_id="project-001",
+            status=CoordinationStatus.PLANNED,
+            evaluation=None,
+            action_plan=None,
+            action_results=(action_result, action_result),
+            message=None,
+        )
+
+
+def test_workflow_coordination_result_is_immutable() -> None:
+    result = WorkflowCoordinationResult(
+        coordination_id="coordination-001",
+        project_id="project-001",
+        status=CoordinationStatus.PENDING,
+        evaluation=None,
+        action_plan=None,
+        action_results=(),
+        message=None,
+    )
+
+    with pytest.raises(FrozenInstanceError):
+        result.status = CoordinationStatus.COMPLETED

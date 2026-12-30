@@ -709,4 +709,78 @@ class WorkflowActionResult:
                 )
 
 
+@dataclass(frozen=True)
+class WorkflowCoordinationResult:
+    coordination_id: str
+    project_id: str
+    status: CoordinationStatus
 
+    evaluation: WorkflowEvaluation | None
+    action_plan: WorkflowActionPlan | None
+
+    action_results: tuple[WorkflowActionResult, ...]
+
+    message: str | None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.coordination_id, str) or not self.coordination_id.strip():
+            raise ValueError("coordination_id must be a non-empty string.")
+
+        if not isinstance(self.project_id, str) or not self.project_id.strip():
+            raise ValueError("project_id must be a non-empty string.")
+
+        if not isinstance(self.status, CoordinationStatus):
+            raise ValueError("status must be a CoordinationStatus.")
+
+        if self.evaluation is not None:
+            if not isinstance(self.evaluation, WorkflowEvaluation):
+                raise ValueError("evaluation must be a WorkflowEvaluation or None.")
+
+            if self.evaluation.project_id != self.project_id:
+                raise ValueError("evaluation project_id must match result project_id.")
+
+        if self.action_plan is not None:
+            if not isinstance(self.action_plan, WorkflowActionPlan):
+                raise ValueError("action_plan must be a WorkflowActionPlan or None.")
+
+            if self.action_plan.coordination_id != self.coordination_id:
+                raise ValueError(
+                    "action_plan coordination_id must match result coordination_id."
+                )
+
+            if self.action_plan.project_id != self.project_id:
+                raise ValueError("action_plan project_id must match result project_id.")
+
+            if (
+                self.evaluation is not None
+                and self.action_plan.evaluation_id != self.evaluation.evaluation_id
+            ):
+                raise ValueError(
+                    "action_plan evaluation_id must match evaluation evaluation_id."
+                )
+
+        if not isinstance(self.action_results, tuple):
+            raise ValueError("action_results must be a tuple.")
+
+        outcome_ids: set[str] = set()
+
+        for result in self.action_results:
+            if not isinstance(result, WorkflowActionResult):
+                raise ValueError(
+                    "Every action_results item must be a WorkflowActionResult."
+                )
+
+            if result.coordination_id != self.coordination_id:
+                raise ValueError(
+                    "Every action result must belong to the result coordination."
+                )
+
+            if result.outcome_id in outcome_ids:
+                raise ValueError("action_results must not contain duplicate outcome_ids.")
+
+            outcome_ids.add(result.outcome_id)
+
+        if self.message is not None and not isinstance(self.message, str):
+            raise ValueError("message must be a string or None.")
+
+        

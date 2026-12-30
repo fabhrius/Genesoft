@@ -8,6 +8,7 @@ from ai_software_development_team.application.workflow_coordinator.contracts imp
     WorkflowAction,
     WorkflowActionOutcomeRequest,
     WorkflowActionPlan,
+    WorkflowActionResult,
     WorkflowCondition,
     WorkflowCoordinationRequest,
     WorkflowCoordinationSnapshot,
@@ -19,6 +20,7 @@ from ai_software_development_team.application.workflow_coordinator.enums import 
     WorkflowActionDispatchStatus,
     WorkflowActionNonDispatchReason,
     WorkflowActionOutcomeStatus,
+    WorkflowActionStatus,
     WorkflowActionType,
     WorkflowConditionType,
     WorkflowEvaluationOutcome,
@@ -1098,6 +1100,186 @@ def test_workflow_action_outcome_request_accepts_unknown_outcome() -> None:
 
 
 
+def create_valid_workflow_action_result() -> WorkflowActionResult:
+    return WorkflowActionResult(
+        outcome_id="outcome-001",
+        coordination_id="coordination-001",
+        action_id="action-001",
+        dispatch_status=WorkflowActionDispatchStatus.DISPATCHED,
+        non_dispatch_reason=None,
+        status=WorkflowActionStatus.COMPLETED,
+        operation_reference="operation-001",
+        error=None,
+        observed_at=datetime.now(UTC),
+        correlation_id="correlation-001",
+        causation_id="causation-001",
+    )
 
+
+def test_workflow_action_result_accepts_dispatched_action() -> None:
+    result = create_valid_workflow_action_result()
+
+    assert result.outcome_id == "outcome-001"
+    assert result.dispatch_status is WorkflowActionDispatchStatus.DISPATCHED
+    assert result.status is WorkflowActionStatus.COMPLETED
+    assert result.operation_reference == "operation-001"
+
+
+def test_workflow_action_result_accepts_not_dispatched_action() -> None:
+    result = WorkflowActionResult(
+        outcome_id="outcome-002",
+        coordination_id="coordination-001",
+        action_id="action-001",
+        dispatch_status=WorkflowActionDispatchStatus.NOT_DISPATCHED,
+        non_dispatch_reason=WorkflowActionNonDispatchReason.AUTHORIZATION_REJECTED,
+        status=WorkflowActionStatus.REJECTED,
+        operation_reference=None,
+        error=None,
+        observed_at=datetime.now(UTC),
+        correlation_id="correlation-001",
+        causation_id=None,
+    )
+
+    assert result.dispatch_status is WorkflowActionDispatchStatus.NOT_DISPATCHED
+    assert result.non_dispatch_reason is (
+        WorkflowActionNonDispatchReason.AUTHORIZATION_REJECTED
+    )
+    assert result.status is WorkflowActionStatus.REJECTED
+    assert result.operation_reference is None
+
+
+@pytest.mark.parametrize(
+    "field_name",
+    ["outcome_id", "coordination_id", "action_id", "correlation_id"],
+)
+def test_workflow_action_result_rejects_empty_required_fields(
+    field_name: str,
+) -> None:
+    with pytest.raises(ValueError, match="must not be empty"):
+        replace(
+            create_valid_workflow_action_result(),
+            **{field_name: ""},
+        )
+
+
+def test_workflow_action_result_rejects_invalid_dispatch_status() -> None:
+    with pytest.raises(TypeError, match="dispatch_status"):
+        replace(
+            create_valid_workflow_action_result(),
+            dispatch_status="DISPATCHED",
+        )
+
+
+def test_workflow_action_result_rejects_invalid_non_dispatch_reason() -> None:
+    with pytest.raises(TypeError, match="non_dispatch_reason"):
+        replace(
+            create_valid_workflow_action_result(),
+            non_dispatch_reason="DEFERRED",
+        )
+
+
+def test_workflow_action_result_rejects_invalid_status() -> None:
+    with pytest.raises(TypeError, match="status"):
+        replace(
+            create_valid_workflow_action_result(),
+            status="COMPLETED",
+        )
+
+
+def test_workflow_action_result_rejects_missing_non_dispatch_reason() -> None:
+    with pytest.raises(ValueError, match="non_dispatch_reason is required"):
+        replace(
+            create_valid_workflow_action_result(),
+            dispatch_status=WorkflowActionDispatchStatus.NOT_DISPATCHED,
+            non_dispatch_reason=None,
+            operation_reference=None,
+            status=WorkflowActionStatus.REJECTED,
+        )
+
+
+def test_workflow_action_result_rejects_operation_reference_when_not_dispatched() -> None:
+    with pytest.raises(ValueError, match="operation_reference must be None"):
+        replace(
+            create_valid_workflow_action_result(),
+            dispatch_status=WorkflowActionDispatchStatus.NOT_DISPATCHED,
+            non_dispatch_reason=WorkflowActionNonDispatchReason.DEFERRED,
+            status=WorkflowActionStatus.WAITING,
+        )
+
+
+def test_workflow_action_result_rejects_completed_status_when_not_dispatched() -> None:
+    with pytest.raises(ValueError, match="cannot have COMPLETED status"):
+        replace(
+            create_valid_workflow_action_result(),
+            dispatch_status=WorkflowActionDispatchStatus.NOT_DISPATCHED,
+            non_dispatch_reason=WorkflowActionNonDispatchReason.DEFERRED,
+            operation_reference=None,
+        )
+
+
+def test_workflow_action_result_rejects_non_dispatch_reason_when_dispatched() -> None:
+    with pytest.raises(ValueError, match="non_dispatch_reason must be None"):
+        replace(
+            create_valid_workflow_action_result(),
+            non_dispatch_reason=WorkflowActionNonDispatchReason.DEFERRED,
+        )
+
+
+def test_workflow_action_result_rejects_missing_operation_reference() -> None:
+    with pytest.raises(ValueError, match="operation_reference is required"):
+        replace(
+            create_valid_workflow_action_result(),
+            operation_reference=None,
+        )
+
+
+def test_workflow_action_result_rejects_empty_operation_reference() -> None:
+    with pytest.raises(ValueError, match="operation_reference must not be empty"):
+        replace(
+            create_valid_workflow_action_result(),
+            operation_reference=" ",
+        )
+
+
+def test_workflow_action_result_rejects_empty_causation_id() -> None:
+    with pytest.raises(ValueError, match="causation_id must not be empty"):
+        replace(
+            create_valid_workflow_action_result(),
+            causation_id=" ",
+        )
+
+
+def test_workflow_action_result_rejects_naive_observed_at() -> None:
+    with pytest.raises(ValueError, match="timezone-aware UTC"):
+        replace(
+            create_valid_workflow_action_result(),
+            observed_at=datetime(2026, 12, 30, 12, 0, 0),
+        )
+
+
+def test_workflow_action_result_accepts_unknown_status() -> None:
+    result = replace(
+        create_valid_workflow_action_result(),
+        status=WorkflowActionStatus.UNKNOWN,
+    )
+
+    assert result.status is WorkflowActionStatus.UNKNOWN
+
+
+def test_workflow_action_result_preserves_observation_identity() -> None:
+    first_result = create_valid_workflow_action_result()
+
+    second_result = replace(
+        first_result,
+        outcome_id="outcome-002",
+        status=WorkflowActionStatus.UNKNOWN,
+        observed_at=datetime.now(UTC),
+    )
+
+    assert first_result.outcome_id == "outcome-001"
+    assert first_result.status is WorkflowActionStatus.COMPLETED
+    assert second_result.outcome_id == "outcome-002"
+    assert second_result.status is WorkflowActionStatus.UNKNOWN
+    assert first_result is not second_result
 
 

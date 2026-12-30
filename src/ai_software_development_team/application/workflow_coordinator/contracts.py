@@ -12,6 +12,7 @@ from .enums import (
     WorkflowActionDispatchStatus,
     WorkflowActionNonDispatchReason,
     WorkflowActionOutcomeStatus,
+    WorkflowActionStatus,
     WorkflowActionType,
     WorkflowConditionType,
     WorkflowEvaluationOutcome,
@@ -601,5 +602,111 @@ class WorkflowActionOutcomeRequest:
                 raise ValueError(
                     "outcome_status is required when the action was dispatched."
                 )
+
+
+@dataclass(frozen=True)
+class WorkflowActionResult:
+    """Immutable recorded observation of a workflow action."""
+
+    outcome_id: str
+    coordination_id: str
+    action_id: str
+    dispatch_status: WorkflowActionDispatchStatus
+    non_dispatch_reason: WorkflowActionNonDispatchReason | None
+    status: WorkflowActionStatus
+    operation_reference: str | None
+    error: PlatformError | None
+    observed_at: datetime
+    correlation_id: str
+    causation_id: str | None
+
+    def __post_init__(self) -> None:
+        required_fields = (
+            ("outcome_id", self.outcome_id),
+            ("coordination_id", self.coordination_id),
+            ("action_id", self.action_id),
+            ("correlation_id", self.correlation_id),
+        )
+
+        for field_name, value in required_fields:
+            if not isinstance(value, str):
+                raise TypeError(f"{field_name} must be a string.")
+
+            if not value.strip():
+                raise ValueError(f"{field_name} must not be empty.")
+
+        if not isinstance(self.dispatch_status, WorkflowActionDispatchStatus):
+            raise TypeError(
+                "dispatch_status must be a WorkflowActionDispatchStatus."
+            )
+
+        if self.non_dispatch_reason is not None and not isinstance(
+            self.non_dispatch_reason,
+            WorkflowActionNonDispatchReason,
+        ):
+            raise TypeError(
+                "non_dispatch_reason must be a WorkflowActionNonDispatchReason or None."
+            )
+
+        if not isinstance(self.status, WorkflowActionStatus):
+            raise TypeError("status must be a WorkflowActionStatus.")
+
+        if self.operation_reference is not None:
+            if not isinstance(self.operation_reference, str):
+                raise TypeError(
+                    "operation_reference must be a string or None."
+                )
+
+            if not self.operation_reference.strip():
+                raise ValueError(
+                    "operation_reference must not be empty."
+                )
+
+        if self.error is not None and not isinstance(self.error, PlatformError):
+            raise TypeError("error must be a PlatformError or None.")
+
+        if not isinstance(self.observed_at, datetime):
+            raise TypeError("observed_at must be a datetime.")
+
+        if (
+            self.observed_at.tzinfo is None
+            or self.observed_at.utcoffset() != timedelta(0)
+        ):
+            raise ValueError("observed_at must be timezone-aware UTC.")
+
+        if self.causation_id is not None:
+            if not isinstance(self.causation_id, str):
+                raise TypeError("causation_id must be a string or None.")
+
+            if not self.causation_id.strip():
+                raise ValueError("causation_id must not be empty.")
+
+        if self.dispatch_status is WorkflowActionDispatchStatus.NOT_DISPATCHED:
+            if self.non_dispatch_reason is None:
+                raise ValueError(
+                    "non_dispatch_reason is required when the action was not dispatched."
+                )
+
+            if self.operation_reference is not None:
+                raise ValueError(
+                    "operation_reference must be None when the action was not dispatched."
+                )
+
+            if self.status is WorkflowActionStatus.COMPLETED:
+                raise ValueError(
+                    "a non-dispatched action cannot have COMPLETED status."
+                )
+
+        else:
+            if self.non_dispatch_reason is not None:
+                raise ValueError(
+                    "non_dispatch_reason must be None when the action was dispatched."
+                )
+
+            if self.operation_reference is None:
+                raise ValueError(
+                    "operation_reference is required when the action was dispatched."
+                )
+
 
 

@@ -5,7 +5,11 @@ from datetime import datetime
 from types import MappingProxyType
 
 from ai_software_development_team.domain.project_service.enums import (
+    ProjectOperationStatus,
     ProjectReferenceType,
+)
+from ai_software_development_team.domain.shared.errors import (
+    PlatformError,
 )
 
 
@@ -302,5 +306,133 @@ class ProjectListResult:
 
         if self.next_cursor is not None:
             _validate_non_empty_string(self.next_cursor, "next_cursor")
+
+
+@dataclass(frozen=True)
+class ProjectSelectionSnapshot:
+    project_id: str | None
+    updated_at: datetime | None
+    version: int
+
+    def __post_init__(self) -> None:
+        if self.project_id is not None:
+            _validate_non_empty_string(self.project_id, "project_id")
+
+        if self.updated_at is not None:
+            _validate_timestamp(self.updated_at, "updated_at")
+
+        if (
+            not isinstance(self.version, int)
+            or isinstance(self.version, bool)
+            or self.version < 0
+        ):
+            raise ValueError("version must be a non-negative integer")
+
+
+@dataclass(frozen=True)
+class ProjectSelectionRequest:
+    project_id: str | None
+    expected_version: int
+
+    def __post_init__(self) -> None:
+        if self.project_id is not None:
+            _validate_non_empty_string(self.project_id, "project_id")
+
+        if (
+            not isinstance(self.expected_version, int)
+            or isinstance(self.expected_version, bool)
+            or self.expected_version < 0
+        ):
+            raise ValueError("expected_version must be a non-negative integer")
+
+
+@dataclass(frozen=True)
+class ProjectOperationResult:
+    status: ProjectOperationStatus
+    project: ProjectSnapshot | None
+    error: PlatformError | None
+    operation_id: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.status, ProjectOperationStatus):
+            raise TypeError("status must be a ProjectOperationStatus")
+
+        if self.project is not None and not isinstance(
+            self.project, ProjectSnapshot
+        ):
+            raise TypeError("project must be a ProjectSnapshot or None")
+
+        if self.error is not None and not isinstance(self.error, PlatformError):
+            raise TypeError("error must be a PlatformError or None")
+
+        _validate_non_empty_string(self.operation_id, "operation_id")
+
+        if self.status == ProjectOperationStatus.SUCCESS:
+            if self.project is None:
+                raise ValueError("successful operation must include a project")
+
+            if self.error is not None:
+                raise ValueError("successful operation must not include an error")
+
+        elif self.status in (
+            ProjectOperationStatus.REJECTED,
+            ProjectOperationStatus.FAILED,
+        ):
+            if self.error is None:
+                raise ValueError("rejected or failed operation must include an error")
+
+
+@dataclass(frozen=True)
+class ProjectSelectionResult:
+    status: ProjectOperationStatus
+    selection: ProjectSelectionSnapshot | None
+    error: PlatformError | None
+    operation_id: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.status, ProjectOperationStatus):
+            raise TypeError("status must be a ProjectOperationStatus")
+
+        if self.selection is not None and not isinstance(
+            self.selection, ProjectSelectionSnapshot
+        ):
+            raise TypeError(
+                "selection must be a ProjectSelectionSnapshot or None"
+            )
+
+        if self.error is not None and not isinstance(self.error, PlatformError):
+            raise TypeError("error must be a PlatformError or None")
+
+        _validate_non_empty_string(self.operation_id, "operation_id")
+
+        if self.status == ProjectOperationStatus.SUCCESS:
+            if self.selection is None:
+                raise ValueError("successful operation must include a selection")
+
+            if self.error is not None:
+                raise ValueError("successful operation must not include an error")
+
+        elif self.status in (
+            ProjectOperationStatus.REJECTED,
+            ProjectOperationStatus.FAILED,
+        ):
+            if self.error is None:
+                raise ValueError("rejected or failed operation must include an error")
+
+
+@dataclass(frozen=True)
+class ProjectRequestMetadata:
+    correlation_id: str
+    causation_id: str | None
+    idempotency_key: str | None
+
+    def __post_init__(self) -> None:
+        _validate_non_empty_string(self.correlation_id, "correlation_id")
+
+        if self.causation_id is not None:
+            _validate_non_empty_string(self.causation_id, "causation_id")
+
+        if self.idempotency_key is not None:
+            _validate_non_empty_string(self.idempotency_key, "idempotency_key")
 
 

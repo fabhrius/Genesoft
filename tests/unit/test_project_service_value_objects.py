@@ -5,16 +5,26 @@ from datetime import UTC, datetime
 import pytest
 
 from ai_software_development_team.domain.project_service.enums import (
+    ProjectOperationStatus,
     ProjectReferenceType,
 )
 from ai_software_development_team.domain.project_service.value_objects import (
     ProjectCreationRequest,
     ProjectListQuery,
     ProjectListResult,
+    ProjectOperationResult,
     ProjectReference,
     ProjectReferenceUpdateRequest,
+    ProjectRequestMetadata,
+    ProjectSelectionRequest,
+    ProjectSelectionResult,
+    ProjectSelectionSnapshot,
     ProjectSnapshot,
     ProjectUpdateRequest,
+)
+from ai_software_development_team.domain.shared.errors import (
+    PlatformError,
+    PlatformErrorCategory,
 )
 
 
@@ -823,4 +833,343 @@ def test_project_list_result_rejects_empty_next_cursor() -> None:
             projects=(),
             next_cursor="",
         )
+
+
+def test_project_selection_snapshot_accepts_initial_state() -> None:
+    snapshot = ProjectSelectionSnapshot(
+        project_id=None,
+        updated_at=None,
+        version=0,
+    )
+
+    assert snapshot.project_id is None
+    assert snapshot.updated_at is None
+    assert snapshot.version == 0
+
+
+def test_project_selection_snapshot_accepts_selected_project(
+    timestamp: datetime,
+) -> None:
+    snapshot = ProjectSelectionSnapshot(
+        project_id="project-001",
+        updated_at=timestamp,
+        version=1,
+    )
+
+    assert snapshot.project_id == "project-001"
+    assert snapshot.updated_at == timestamp
+    assert snapshot.version == 1
+
+
+def test_project_selection_snapshot_accepts_cleared_selection_with_timestamp(
+    timestamp: datetime,
+) -> None:
+    snapshot = ProjectSelectionSnapshot(
+        project_id=None,
+        updated_at=timestamp,
+        version=2,
+    )
+
+    assert snapshot.project_id is None
+    assert snapshot.updated_at == timestamp
+    assert snapshot.version == 2
+
+
+@pytest.mark.parametrize("project_id", ["", "   "])
+def test_project_selection_snapshot_rejects_empty_project_id(
+    project_id: str,
+    timestamp: datetime,
+) -> None:
+    with pytest.raises(ValueError):
+        ProjectSelectionSnapshot(
+            project_id=project_id,
+            updated_at=timestamp,
+            version=1,
+        )
+
+
+@pytest.mark.parametrize("version", [-1, True, 1.5])
+def test_project_selection_snapshot_rejects_invalid_version(
+    version: int,
+) -> None:
+    with pytest.raises(ValueError):
+        ProjectSelectionSnapshot(
+            project_id=None,
+            updated_at=None,
+            version=version,
+        )
+
+
+def test_project_selection_snapshot_rejects_naive_timestamp() -> None:
+    with pytest.raises(ValueError):
+        ProjectSelectionSnapshot(
+            project_id="project-001",
+            updated_at=datetime(2026, 12, 30),
+            version=1,
+        )
+
+
+def test_project_selection_request_accepts_project_selection() -> None:
+    request = ProjectSelectionRequest(
+        project_id="project-001",
+        expected_version=0,
+    )
+
+    assert request.project_id == "project-001"
+    assert request.expected_version == 0
+
+
+def test_project_selection_request_accepts_clearing_selection() -> None:
+    request = ProjectSelectionRequest(
+        project_id=None,
+        expected_version=1,
+    )
+
+    assert request.project_id is None
+    assert request.expected_version == 1
+
+
+@pytest.mark.parametrize("project_id", ["", "   "])
+def test_project_selection_request_rejects_empty_project_id(
+    project_id: str,
+) -> None:
+    with pytest.raises(ValueError):
+        ProjectSelectionRequest(
+            project_id=project_id,
+            expected_version=0,
+        )
+
+
+@pytest.mark.parametrize("version", [-1, True, 1.5])
+def test_project_selection_request_rejects_invalid_expected_version(
+    version: int,
+) -> None:
+    with pytest.raises(ValueError):
+        ProjectSelectionRequest(
+            project_id=None,
+            expected_version=version,
+        )
+
+
+def create_valid_platform_error() -> PlatformError:
+    return PlatformError(
+        code="PROJECT_TEST_ERROR",
+        category=PlatformErrorCategory.INTERNAL,
+        message="Test error",
+    )
+
+
+def test_project_operation_result_accepts_success(
+    valid_snapshot: ProjectSnapshot,
+) -> None:
+    result = ProjectOperationResult(
+        status=ProjectOperationStatus.SUCCESS,
+        project=valid_snapshot,
+        error=None,
+        operation_id="operation-001",
+    )
+
+    assert result.status == ProjectOperationStatus.SUCCESS
+    assert result.project is valid_snapshot
+    assert result.error is None
+
+
+def test_project_operation_result_accepts_rejected() -> None:
+    error = create_valid_platform_error()
+
+    result = ProjectOperationResult(
+        status=ProjectOperationStatus.REJECTED,
+        project=None,
+        error=error,
+        operation_id="operation-001",
+    )
+
+    assert result.status == ProjectOperationStatus.REJECTED
+    assert result.error is error
+
+
+def test_project_operation_result_accepts_unknown_without_error() -> None:
+    result = ProjectOperationResult(
+        status=ProjectOperationStatus.UNKNOWN,
+        project=None,
+        error=None,
+        operation_id="operation-001",
+    )
+
+    assert result.status == ProjectOperationStatus.UNKNOWN
+    assert result.error is None
+
+
+def test_project_operation_result_accepts_unknown_with_error() -> None:
+    error = create_valid_platform_error()
+
+    result = ProjectOperationResult(
+        status=ProjectOperationStatus.UNKNOWN,
+        project=None,
+        error=error,
+        operation_id="operation-001",
+    )
+
+    assert result.error is error
+
+
+def test_project_operation_result_rejects_success_without_project() -> None:
+    with pytest.raises(ValueError):
+        ProjectOperationResult(
+            status=ProjectOperationStatus.SUCCESS,
+            project=None,
+            error=None,
+            operation_id="operation-001",
+        )
+
+
+def test_project_operation_result_rejects_success_with_error(
+    valid_snapshot: ProjectSnapshot,
+) -> None:
+    with pytest.raises(ValueError):
+        ProjectOperationResult(
+            status=ProjectOperationStatus.SUCCESS,
+            project=valid_snapshot,
+            error=create_valid_platform_error(),
+            operation_id="operation-001",
+        )
+
+
+@pytest.mark.parametrize(
+    "status",
+    [ProjectOperationStatus.REJECTED, ProjectOperationStatus.FAILED],
+)
+def test_project_operation_result_rejects_failure_without_error(
+    status: ProjectOperationStatus,
+) -> None:
+    with pytest.raises(ValueError):
+        ProjectOperationResult(
+            status=status,
+            project=None,
+            error=None,
+            operation_id="operation-001",
+        )
+
+
+def test_project_selection_result_accepts_success(
+    timestamp: datetime,
+) -> None:
+    selection = ProjectSelectionSnapshot(
+        project_id="project-001",
+        updated_at=timestamp,
+        version=1,
+    )
+
+    result = ProjectSelectionResult(
+        status=ProjectOperationStatus.SUCCESS,
+        selection=selection,
+        error=None,
+        operation_id="operation-001",
+    )
+
+    assert result.status == ProjectOperationStatus.SUCCESS
+    assert result.selection is selection
+    assert result.error is None
+
+
+def test_project_selection_result_accepts_rejected() -> None:
+    error = create_valid_platform_error()
+
+    result = ProjectSelectionResult(
+        status=ProjectOperationStatus.REJECTED,
+        selection=None,
+        error=error,
+        operation_id="operation-001",
+    )
+
+    assert result.status == ProjectOperationStatus.REJECTED
+    assert result.error is error
+
+
+def test_project_selection_result_accepts_unknown_without_error() -> None:
+    result = ProjectSelectionResult(
+        status=ProjectOperationStatus.UNKNOWN,
+        selection=None,
+        error=None,
+        operation_id="operation-001",
+    )
+
+    assert result.status == ProjectOperationStatus.UNKNOWN
+
+
+def test_project_selection_result_rejects_success_without_selection() -> None:
+    with pytest.raises(ValueError):
+        ProjectSelectionResult(
+            status=ProjectOperationStatus.SUCCESS,
+            selection=None,
+            error=None,
+            operation_id="operation-001",
+        )
+
+
+@pytest.mark.parametrize(
+    "status",
+    [ProjectOperationStatus.REJECTED, ProjectOperationStatus.FAILED],
+)
+def test_project_selection_result_rejects_failure_without_error(
+    status: ProjectOperationStatus,
+) -> None:
+    with pytest.raises(ValueError):
+        ProjectSelectionResult(
+            status=status,
+            selection=None,
+            error=None,
+            operation_id="operation-001",
+        )
+
+
+def test_project_request_metadata_accepts_valid_values() -> None:
+    metadata = ProjectRequestMetadata(
+        correlation_id="correlation-123",
+        causation_id="causation-456",
+        idempotency_key="idempotency-789",
+    )
+
+    assert metadata.correlation_id == "correlation-123"
+    assert metadata.causation_id == "causation-456"
+    assert metadata.idempotency_key == "idempotency-789"
+
+
+def test_project_request_metadata_accepts_optional_none_values() -> None:
+    metadata = ProjectRequestMetadata(
+        correlation_id="correlation-123",
+        causation_id=None,
+        idempotency_key=None,
+    )
+
+    assert metadata.causation_id is None
+    assert metadata.idempotency_key is None
+
+
+@pytest.mark.parametrize(
+    ("field_name", "value"),
+    [
+        ("correlation_id", ""),
+        ("correlation_id", "   "),
+        ("causation_id", ""),
+        ("causation_id", "   "),
+        ("idempotency_key", ""),
+        ("idempotency_key", "   "),
+    ],
+)
+def test_project_request_metadata_rejects_empty_identifiers(
+    field_name: str,
+    value: str,
+) -> None:
+    values = {
+        "correlation_id": "correlation-123",
+        "causation_id": None,
+        "idempotency_key": None,
+    }
+    values[field_name] = value
+
+    with pytest.raises(ValueError):
+        ProjectRequestMetadata(**values)
+
+
 

@@ -248,3 +248,59 @@ class ProjectUpdateRequest:
             )
 
 
+@dataclass(frozen=True)
+class ProjectReferenceUpdateRequest:
+    project_id: str
+    expected_version: int
+    reference: ProjectReference
+
+    def __post_init__(self) -> None:
+        _validate_non_empty_string(self.project_id, "project_id")
+
+        if (
+            not isinstance(self.expected_version, int)
+            or isinstance(self.expected_version, bool)
+            or self.expected_version <= 0
+        ):
+            raise ValueError("expected_version must be a positive integer")
+
+        if not isinstance(self.reference, ProjectReference):
+            raise TypeError("reference must be a ProjectReference")
+
+
+@dataclass(frozen=True)
+class ProjectListQuery:
+    limit: int = 50
+    cursor: str | None = None
+
+    def __post_init__(self) -> None:
+        if (
+            not isinstance(self.limit, int)
+            or isinstance(self.limit, bool)
+            or self.limit <= 0
+        ):
+            raise ValueError("limit must be a positive integer")
+
+        if self.cursor is not None:
+            _validate_non_empty_string(self.cursor, "cursor")
+
+
+@dataclass(frozen=True)
+class ProjectListResult:
+    projects: tuple[ProjectSnapshot, ...]
+    next_cursor: str | None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.projects, tuple):
+            raise TypeError("projects must be a tuple")
+
+        if not all(
+            isinstance(project, ProjectSnapshot)
+            for project in self.projects
+        ):
+            raise TypeError("all projects must be ProjectSnapshot instances")
+
+        if self.next_cursor is not None:
+            _validate_non_empty_string(self.next_cursor, "next_cursor")
+
+

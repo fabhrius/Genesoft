@@ -9,7 +9,10 @@ from ai_software_development_team.domain.project_service.enums import (
 )
 from ai_software_development_team.domain.project_service.value_objects import (
     ProjectCreationRequest,
+    ProjectListQuery,
+    ProjectListResult,
     ProjectReference,
+    ProjectReferenceUpdateRequest,
     ProjectSnapshot,
     ProjectUpdateRequest,
 )
@@ -683,3 +686,141 @@ def test_project_update_request_is_immutable() -> None:
 
     with pytest.raises(FrozenInstanceError):
         request.name = "Another name"  # type: ignore[misc]
+
+
+def test_project_reference_update_request_accepts_valid_values() -> None:
+    reference = ProjectReference(
+        reference_type=ProjectReferenceType.GIT_REPOSITORY,
+        reference_id="repository-001",
+    )
+
+    request = ProjectReferenceUpdateRequest(
+        project_id="project-001",
+        expected_version=1,
+        reference=reference,
+    )
+
+    assert request.project_id == "project-001"
+    assert request.expected_version == 1
+    assert request.reference is reference
+
+
+@pytest.mark.parametrize(
+    "project_id",
+    ["", "   "],
+)
+def test_project_reference_update_request_rejects_empty_project_id(
+    project_id: str,
+) -> None:
+    reference = ProjectReference(
+        reference_type=ProjectReferenceType.GIT_REPOSITORY,
+        reference_id="repository-001",
+    )
+
+    with pytest.raises(ValueError):
+        ProjectReferenceUpdateRequest(
+            project_id=project_id,
+            expected_version=1,
+            reference=reference,
+        )
+
+
+@pytest.mark.parametrize("version", [0, -1, True, 1.5])
+def test_project_reference_update_request_rejects_invalid_version(
+    version: int,
+) -> None:
+    reference = ProjectReference(
+        reference_type=ProjectReferenceType.GIT_REPOSITORY,
+        reference_id="repository-001",
+    )
+
+    with pytest.raises(ValueError):
+        ProjectReferenceUpdateRequest(
+            project_id="project-001",
+            expected_version=version,
+            reference=reference,
+        )
+
+
+def test_project_reference_update_request_rejects_invalid_reference() -> None:
+    with pytest.raises(TypeError):
+        ProjectReferenceUpdateRequest(
+            project_id="project-001",
+            expected_version=1,
+            reference="invalid",  # type: ignore[arg-type]
+        )
+
+
+def test_project_list_query_uses_default_values() -> None:
+    query = ProjectListQuery()
+
+    assert query.limit == 50
+    assert query.cursor is None
+
+
+def test_project_list_query_accepts_valid_values() -> None:
+    query = ProjectListQuery(limit=25, cursor="opaque-cursor")
+
+    assert query.limit == 25
+    assert query.cursor == "opaque-cursor"
+
+
+@pytest.mark.parametrize("limit", [0, -1, True, 1.5])
+def test_project_list_query_rejects_invalid_limit(limit: int) -> None:
+    with pytest.raises(ValueError):
+        ProjectListQuery(limit=limit)
+
+
+@pytest.mark.parametrize("cursor", ["", "   "])
+def test_project_list_query_rejects_empty_cursor(cursor: str) -> None:
+    with pytest.raises(ValueError):
+        ProjectListQuery(cursor=cursor)
+
+
+def test_project_list_result_accepts_valid_values(
+    valid_snapshot: ProjectSnapshot,
+) -> None:
+    result = ProjectListResult(
+        projects=(valid_snapshot,),
+        next_cursor="next-page",
+    )
+
+    assert result.projects == (valid_snapshot,)
+    assert result.next_cursor == "next-page"
+
+
+def test_project_list_result_accepts_empty_projects() -> None:
+    result = ProjectListResult(
+        projects=(),
+        next_cursor=None,
+    )
+
+    assert result.projects == ()
+    assert result.next_cursor is None
+
+
+def test_project_list_result_rejects_non_tuple_projects() -> None:
+    project = (valid_snapshot,)
+
+    with pytest.raises(TypeError):
+        ProjectListResult(
+            projects=[project],  # type: ignore[arg-type]
+            next_cursor=None,
+        )
+
+
+def test_project_list_result_rejects_invalid_project_items() -> None:
+    with pytest.raises(TypeError):
+        ProjectListResult(
+            projects=("invalid",),  # type: ignore[arg-type]
+            next_cursor=None,
+        )
+
+
+def test_project_list_result_rejects_empty_next_cursor() -> None:
+    with pytest.raises(ValueError):
+        ProjectListResult(
+            projects=(),
+            next_cursor="",
+        )
+

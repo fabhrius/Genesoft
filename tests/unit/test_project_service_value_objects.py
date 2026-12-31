@@ -7,8 +7,10 @@ import pytest
 from ai_software_development_team.domain.project_service.enums import (
     ProjectOperationStatus,
     ProjectReferenceType,
+    ProjectSelectionUpdateStatus,
 )
 from ai_software_development_team.domain.project_service.value_objects import (
+    ProjectCreationIdempotencyRecord,
     ProjectCreationRequest,
     ProjectListQuery,
     ProjectListResult,
@@ -16,6 +18,7 @@ from ai_software_development_team.domain.project_service.value_objects import (
     ProjectReference,
     ProjectReferenceUpdateRequest,
     ProjectRequestMetadata,
+    ProjectSelectionRepositoryResult,
     ProjectSelectionRequest,
     ProjectSelectionResult,
     ProjectSelectionSnapshot,
@@ -1171,5 +1174,184 @@ def test_project_request_metadata_rejects_empty_identifiers(
     with pytest.raises(ValueError):
         ProjectRequestMetadata(**values)
 
+
+
+class TestProjectSelectionRepositoryResult:
+    @pytest.fixture
+    def valid_selection(self) -> ProjectSelectionSnapshot:
+        return ProjectSelectionSnapshot(
+            project_id="project-001",
+            updated_at=datetime(2026, 12, 30, 12, 0, tzinfo=UTC),
+            version=1,
+        )
+
+    @pytest.mark.parametrize(
+        "status",
+        [
+            ProjectSelectionUpdateStatus.UPDATED,
+            ProjectSelectionUpdateStatus.UNCHANGED,
+            ProjectSelectionUpdateStatus.PROJECT_NOT_FOUND,
+            ProjectSelectionUpdateStatus.VERSION_MISMATCH,
+        ],
+    )
+    def test_accepts_all_update_statuses(
+        self,
+        status: ProjectSelectionUpdateStatus,
+        valid_selection: ProjectSelectionSnapshot,
+    ) -> None:
+        result = ProjectSelectionRepositoryResult(
+            status=status,
+            selection=valid_selection,
+        )
+
+        assert result.status is status
+        assert result.selection is valid_selection
+
+    def test_rejects_invalid_status(
+        self,
+        valid_selection: ProjectSelectionSnapshot,
+    ) -> None:
+        with pytest.raises(TypeError, match="status"):
+            ProjectSelectionRepositoryResult(
+                status="UPDATED",  # type: ignore[arg-type]
+                selection=valid_selection,
+            )
+
+    def test_rejects_invalid_selection(self) -> None:
+        with pytest.raises(TypeError, match="selection"):
+            ProjectSelectionRepositoryResult(
+                status=ProjectSelectionUpdateStatus.UPDATED,
+                selection=None,  # type: ignore[arg-type]
+            )
+
+    def test_result_is_frozen(
+        self,
+        valid_selection: ProjectSelectionSnapshot,
+    ) -> None:
+        result = ProjectSelectionRepositoryResult(
+            status=ProjectSelectionUpdateStatus.UPDATED,
+            selection=valid_selection,
+        )
+
+        with pytest.raises(FrozenInstanceError):
+            result.status = ProjectSelectionUpdateStatus.UNCHANGED  # type: ignore[misc]
+
+
+
+class TestProjectCreationIdempotencyRecord:
+    def test_accepts_valid_record(
+        self,
+        valid_snapshot: ProjectSnapshot,
+        timestamp: datetime,
+    ) -> None:
+        result = ProjectOperationResult(
+            status=ProjectOperationStatus.SUCCESS,
+            project=valid_snapshot,
+            error=None,
+            operation_id="operation-001",
+        )
+
+        record = ProjectCreationIdempotencyRecord(
+            scope="actor-001:CREATE_PROJECT",
+            idempotency_key="idempotency-001",
+            request_fingerprint="fingerprint-001",
+            operation_id="operation-001",
+            result=result,
+            created_at=timestamp,
+        )
+
+        assert record.scope == "actor-001:CREATE_PROJECT"
+        assert record.idempotency_key == "idempotency-001"
+        assert record.request_fingerprint == "fingerprint-001"
+        assert record.operation_id == "operation-001"
+        assert record.result is result
+        assert record.created_at == timestamp
+
+    @pytest.mark.parametrize(
+        "field_name",
+        [
+            "scope",
+            "idempotency_key",
+            "request_fingerprint",
+            "operation_id",
+        ],
+    )
+    def test_rejects_empty_identifiers(
+        self,
+        field_name: str,
+        valid_snapshot: ProjectSnapshot,
+        timestamp: datetime,
+    ) -> None:
+        result = ProjectOperationResult(
+            status=ProjectOperationStatus.SUCCESS,
+            project=valid_snapshot,
+            error=None,
+            operation_id="operation-001",
+        )
+
+        values = {
+            "scope": "actor-001:CREATE_PROJECT",
+            "idempotency_key": "idempotency-001",
+            "request_fingerprint": "fingerprint-001",
+            "operation_id": "operation-001",
+            "result": result,
+            "created_at": timestamp,
+        }
+        values[field_name] = " "
+
+        with pytest.raises(ValueError):
+            ProjectCreationIdempotencyRecord(**values)  # type: ignore[arg-type]
+
+    def test_rejects_invalid_result(
+        self,
+        timestamp: datetime,
+    ) -> None:
+        with pytest.raises(TypeError, match="result"):
+            ProjectCreationIdempotencyRecord(
+                scope="actor-001:CREATE_PROJECT",
+                idempotency_key="idempotency-001",
+                request_fingerprint="fingerprint-001",
+                operation_id="operation-001",
+                result=None,  # type: ignore[arg-type]
+                created_at=timestamp,
+            )
+
+    def test_rejects_naive_created_at(self) -> None:
+        with pytest.raises(ValueError, match="created_at"):
+            ProjectCreationIdempotencyRecord(
+                scope="actor-001:CREATE_PROJECT",
+                idempotency_key="idempotency-001",
+                request_fingerprint="fingerprint-001",
+                operation_id="operation-001",
+                result=ProjectOperationResult(
+                    status=ProjectOperationStatus.UNKNOWN,
+                    project=None,
+                    error=None,
+                    operation_id="operation-001",
+                ),
+                created_at=datetime(2026, 12, 30, 12, 0),
+            )
+
+    def test_record_is_frozen(
+        self,
+        valid_snapshot: ProjectSnapshot,
+        timestamp: datetime,
+    ) -> None:
+        record = ProjectCreationIdempotencyRecord(
+            scope="actor-001:CREATE_PROJECT",
+            idempotency_key="idempotency-001",
+            request_fingerprint="fingerprint-001",
+            operation_id="operation-001",
+            result=ProjectOperationResult(
+                status=ProjectOperationStatus.SUCCESS,
+                project=valid_snapshot,
+                error=None,
+                operation_id="operation-001",
+            ),
+            created_at=timestamp,
+        )
+
+        with pytest.raises(FrozenInstanceError):
+            record.scope = "other-scope"  # type: ignore[misc]
 
 

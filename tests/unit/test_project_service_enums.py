@@ -2,6 +2,7 @@
 from ai_software_development_team.domain.project_service.enums import (
     ProjectOperationStatus,
     ProjectReferenceType,
+    ProjectSelectionUpdateStatus,
     RepositoryUpdateStatus,
 )
 
@@ -12,8 +13,6 @@ def test_project_reference_type_contains_expected_members() -> None:
         ProjectReferenceType.GIT_REPOSITORY,
         ProjectReferenceType.ARTIFACT_COLLECTION,
     }
-
-
 
 
 def test_project_reference_type_values_are_strings() -> None:
@@ -27,7 +26,6 @@ def test_project_reference_type_supports_string_comparison() -> None:
     assert ProjectReferenceType.CONFIGURATION == "CONFIGURATION"
     assert ProjectReferenceType.GIT_REPOSITORY == "GIT_REPOSITORY"
     assert ProjectReferenceType.ARTIFACT_COLLECTION == "ARTIFACT_COLLECTION"
-
 
 
 def test_project_operation_status_members() -> None:
@@ -46,3 +44,19 @@ def test_repository_update_status_members() -> None:
         "NOT_FOUND",
         "VERSION_MISMATCH",
     ]
+
+
+def test_project_selection_update_status_members() -> None:
+    assert [status.value for status in ProjectSelectionUpdateStatus] == [
+        "UPDATED",
+        "UNCHANGED",
+        "PROJECT_NOT_FOUND",
+        "VERSION_MISMATCH",
+    ]
+
+
+def test_project_selection_update_status_values_are_strings() -> None:
+    for status in ProjectSelectionUpdateStatus:
+        assert isinstance(status, str)
+        assert isinstance(status.value, str)
+        assert status == status.value

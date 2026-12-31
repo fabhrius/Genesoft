@@ -7,6 +7,7 @@ from types import MappingProxyType
 from ai_software_development_team.domain.project_service.enums import (
     ProjectOperationStatus,
     ProjectReferenceType,
+    ProjectSelectionUpdateStatus,
 )
 from ai_software_development_team.domain.shared.errors import (
     PlatformError,
@@ -435,4 +436,40 @@ class ProjectRequestMetadata:
         if self.idempotency_key is not None:
             _validate_non_empty_string(self.idempotency_key, "idempotency_key")
 
+
+@dataclass(frozen=True)
+class ProjectSelectionRepositoryResult:
+    status: ProjectSelectionUpdateStatus
+    selection: ProjectSelectionSnapshot
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.status, ProjectSelectionUpdateStatus):
+            raise TypeError("status must be a ProjectSelectionUpdateStatus")
+
+        if not isinstance(self.selection, ProjectSelectionSnapshot):
+            raise TypeError("selection must be a ProjectSelectionSnapshot")
+
+
+@dataclass(frozen=True)
+class ProjectCreationIdempotencyRecord:
+    scope: str
+    idempotency_key: str
+    request_fingerprint: str
+    operation_id: str
+    result: ProjectOperationResult
+    created_at: datetime
+
+    def __post_init__(self) -> None:
+        _validate_non_empty_string(self.scope, "scope")
+        _validate_non_empty_string(self.idempotency_key, "idempotency_key")
+        _validate_non_empty_string(
+            self.request_fingerprint,
+            "request_fingerprint",
+        )
+        _validate_non_empty_string(self.operation_id, "operation_id")
+
+        if not isinstance(self.result, ProjectOperationResult):
+            raise TypeError("result must be a ProjectOperationResult")
+
+        _validate_timestamp(self.created_at, "created_at")
 

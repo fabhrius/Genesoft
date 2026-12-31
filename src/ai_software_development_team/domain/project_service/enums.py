@@ -20,3 +20,10 @@ class RepositoryUpdateStatus(str, Enum):
     UNCHANGED = "UNCHANGED"
     NOT_FOUND = "NOT_FOUND"
     VERSION_MISMATCH = "VERSION_MISMATCH"
+
+
+class ProjectSelectionUpdateStatus(str, Enum):
+    UPDATED = "UPDATED"
+    UNCHANGED = "UNCHANGED"
+    PROJECT_NOT_FOUND = "PROJECT_NOT_FOUND"
+    VERSION_MISMATCH = "VERSION_MISMATCH"

@@ -1,6 +1,9 @@
 
 from typing import Protocol
 
+from ai_software_development_team.application.shared.security.trusted_execution_context import (
+    TrustedExecutionContext,
+)
 from ai_software_development_team.domain.project_service.value_objects import (
     ProjectCreationRequest,
     ProjectListQuery,
@@ -23,18 +26,21 @@ class ProjectService(Protocol):
         self,
         request: ProjectCreationRequest,
         metadata: ProjectRequestMetadata,
+        trusted_context: TrustedExecutionContext,
     ) -> ProjectOperationResult:
         ...
 
     def get_project(
         self,
         project_id: str,
+        trusted_context: TrustedExecutionContext,
     ) -> ProjectSnapshot | None:
         ...
 
     def list_projects(
         self,
         query: ProjectListQuery,
+        trusted_context: TrustedExecutionContext,
     ) -> ProjectListResult:
         ...
 
@@ -42,6 +48,7 @@ class ProjectService(Protocol):
         self,
         request: ProjectUpdateRequest,
         metadata: ProjectRequestMetadata,
+        trusted_context: TrustedExecutionContext,
     ) -> ProjectOperationResult:
         ...
 
@@ -49,16 +56,19 @@ class ProjectService(Protocol):
         self,
         request: ProjectReferenceUpdateRequest,
         metadata: ProjectRequestMetadata,
+        trusted_context: TrustedExecutionContext,
     ) -> ProjectOperationResult:
         ...
 
     def get_current_project(
         self,
+        trusted_context: TrustedExecutionContext,
     ) -> ProjectSnapshot | None:
         ...
 
     def get_project_selection(
         self,
+        trusted_context: TrustedExecutionContext,
     ) -> ProjectSelectionSnapshot:
         ...
 
@@ -66,5 +76,6 @@ class ProjectService(Protocol):
         self,
         request: ProjectSelectionRequest,
         metadata: ProjectRequestMetadata,
+        trusted_context: TrustedExecutionContext,
     ) -> ProjectSelectionResult:
         ...

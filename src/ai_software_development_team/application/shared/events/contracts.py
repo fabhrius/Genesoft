@@ -192,3 +192,52 @@ class EventPublicationResult:
         elif self.status == EventPersistenceStatus.UNKNOWN:
             if self.event_reference is None:
                 raise ValueError("unknown result must preserve the event reference")
+
+
+class EventTypeVersionStatus(Enum):
+    ACTIVE = auto()
+    DEPRECATED = auto()
+    UNSUPPORTED = auto()
+
+
+@dataclass(frozen=True)
+class EventContractDescriptor:
+    event_type: str
+    event_version: str
+    producer_id: str
+    status: EventTypeVersionStatus
+    payload_schema_reference: str
+
+    def __post_init__(self) -> None:
+        for field_name in (
+            "event_type",
+            "event_version",
+            "producer_id",
+            "payload_schema_reference",
+        ):
+            _validate_non_empty_string(getattr(self, field_name), field_name)
+
+        if not isinstance(self.status, EventTypeVersionStatus):
+            raise TypeError("status must be an EventTypeVersionStatus")
+
+
+@dataclass(frozen=True)
+class EventPayloadValidationResult:
+    valid: bool
+    error_code: str | None
+    message: str | None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.valid, bool):
+            raise TypeError("valid must be a boolean")
+
+        if self.valid:
+            if self.error_code is not None or self.message is not None:
+                raise ValueError(
+                    "valid result must not contain validation error information"
+                )
+        else:
+            _validate_non_empty_string(self.error_code, "error_code")
+            _validate_non_empty_string(self.message, "message")
+
+
